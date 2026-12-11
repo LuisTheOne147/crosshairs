@@ -28,7 +28,7 @@ int main(int argc, char *argv[]) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     app.setApplicationName("crosshairs");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(CROSSHAIRS_VERSION);
 
     // Matches the window to crosshairs.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -88,8 +88,6 @@ int main(int argc, char *argv[]) {
         }
     }
     Backend backend(look ? lookData->path() : QString());
-    if (look && qEnvironmentVariableIsSet("CROSSHAIRS_LOOK_THEME"))
-        backend.setSetting("theme", qEnvironmentVariable("CROSSHAIRS_LOOK_THEME"));
     const auto refreshLanguage = [&] { translator.setLanguageOverride(backend.settings().value("language").toString()); };
     refreshLanguage();
     QObject::connect(&backend, &Backend::settingsChanged, &translator, refreshLanguage);

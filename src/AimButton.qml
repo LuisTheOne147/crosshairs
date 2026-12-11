@@ -19,7 +19,7 @@ Button {
     contentItem: Text {
         text: control.text
         font: control.font
-        color: control.primary ? paletteUi.ink : control.selected ? paletteUi.accent : paletteUi.text
+        color: control.primary ? paletteUi.ink : paletteUi.text
         opacity: control.enabled ? 1 : 0.45
         verticalAlignment: Text.AlignVCenter
         horizontalAlignment: control.navigation ? Text.AlignLeft : Text.AlignHCenter
@@ -29,7 +29,7 @@ Button {
         radius: paletteUi.radius
         border.color: control.activeFocus ? paletteUi.accent
                       : control.navigation && !control.selected ? "transparent" : paletteUi.line
-        color: control.primary ? (control.hovered ? Qt.lighter(paletteUi.accent, 1.12) : paletteUi.accent)
+        color: control.primary ? (control.hovered ? "#363636" : paletteUi.text)
                : control.selected || control.down ? paletteUi.tint
                : control.hovered ? paletteUi.hover
                : control.navigation ? "transparent" : paletteUi.panel

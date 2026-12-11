@@ -36,4 +36,6 @@ private:
     QMetaObject::Connection m_geometryConnection;
     QVariantMap m_profile;
     QVariantMap m_settings;
+    qreal m_extent = 125;
+    bool m_wayland = false;
 };

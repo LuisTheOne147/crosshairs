@@ -6,6 +6,13 @@
         <file>Caption.qml</file>
         <file>ColorEditor.qml</file>
         <file>SliderRow.qml</file>
+        <file>Surface.qml</file>
+        <file>Heading.qml</file>
+        <file>HomePage.qml</file>
+        <file>EditorPage.qml</file>
+        <file>LibraryPage.qml</file>
+        <file>KeybindPage.qml</file>
+        <file>SettingsPage.qml</file>
         <file alias="crosshairs.svg">../share/crosshairs.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

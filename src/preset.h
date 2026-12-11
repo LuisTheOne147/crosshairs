@@ -5,7 +5,7 @@
 #include <QVariantMap>
 
 namespace Preset {
-constexpr qsizetype maxFileBytes = 32 * 1024;
+constexpr qsizetype maxFileBytes = 256 * 1024;
 QVariantMap defaults();
 QVariantMap normalized(const QVariantMap &profile);
 bool valid(const QVariantMap &profile);

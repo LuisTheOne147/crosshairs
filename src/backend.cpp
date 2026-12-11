@@ -8,17 +8,20 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUuid>
+#include <algorithm>
 
 namespace {
 const QVariantMap defaultSettings = {
-    {"theme", "dark"}, {"language", "system"}, {"screen", ""},
-    {"scale", 100}, {"offsetX", 0}, {"offsetY", 0}, {"autoUpdates", false}
+    {"language", "system"}, {"screen", ""},
+    {"scale", 100}, {"offsetX", 0}, {"offsetY", 0}, {"autoUpdates", false}, {"autoSave", true},
+    {"colors", QStringList{"#171717", "#6c9eff", "#ffffff"}}, {"keybinds", QVariantMap()}
 };
-constexpr qsizetype maxPresets = 250;
-constexpr qsizetype maxStateBytes = 512 * 1024;
+constexpr qsizetype maxStateBytes = 64 * 1024 * 1024;
+const QRegularExpression hexColor("^#[0-9a-f]{6}$");
 
 QVariantMap makePreset(const QString &id, const QString &name, const QVariantMap &profile,
                        bool builtin, bool imported = false) {
@@ -28,9 +31,6 @@ QVariantMap makePreset(const QString &id, const QString &name, const QVariantMap
 
 QVariantMap normalizeSettings(const QVariantMap &input) {
     QVariantMap result = defaultSettings;
-    const auto theme = input.value("theme").toString();
-    if (QStringList{"dark", "light", "system"}.contains(theme))
-        result["theme"] = theme;
     const auto language = input.value("language").toString();
     if (QStringList{"system", "en", "de", "da"}.contains(language))
         result["language"] = language;
@@ -39,6 +39,29 @@ QVariantMap normalizeSettings(const QVariantMap &input) {
     for (const QString &axis : {QString("offsetX"), QString("offsetY")})
         result[axis] = qBound(-400, input.value(axis).toInt(), 400);
     result["autoUpdates"] = input.value("autoUpdates").toBool();
+    result["autoSave"] = input.value("autoSave", true).toBool();
+    if (input.contains("colors")) {
+        QStringList colors;
+        const auto entries = input.value("colors").toStringList();
+        for (const QString &color : entries) {
+            if (hexColor.match(color).hasMatch() && !colors.contains(color) && colors.size() < 32)
+                colors.append(color);
+        }
+        result["colors"] = colors;
+    }
+    QVariantMap bindings;
+    QSet<QString> sequences;
+    const auto entries = input.value("keybinds").toMap();
+    for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+        auto binding = it.value().toMap();
+        QString sequence = binding.value("sequence").toString();
+        if (sequence.size() <= 45 && QKeySequence::fromString(sequence, QKeySequence::PortableText).count() == 1
+            && !sequences.contains(sequence)) {
+            bindings.insert(it.key(), binding);
+            sequences.insert(sequence);
+        }
+    }
+    result["keybinds"] = bindings;
     return result;
 }
 }
@@ -73,6 +96,7 @@ Backend::Backend(const QString &dataDir, FilePicker *picker, QObject *parent)
     };
     m_selected = "vector";
     load();
+    m_saved = {m_profile, m_selected};
     if (!m_legacyAutostartPath.isEmpty() && QFileInfo::exists(m_legacyAutostartPath))
         writeAutostart(true);
 
@@ -84,6 +108,14 @@ Backend::Backend(const QString &dataDir, FilePicker *picker, QObject *parent)
     connect(&m_overlay, &Overlay::changed, this, &Backend::overlayChanged);
     connect(&m_overlay, &Overlay::screensChanged, this, &Backend::screensChanged);
     connect(&m_overlay, &Overlay::failed, this, [this](const QString &message) { report(message, true); });
+    connect(&m_shortcuts, &DesktopShortcuts::activated, this, [this](const QString &id) {
+        if (preset(id).isEmpty())
+            return;
+        applyPreset(id);
+    });
+    connect(&m_shortcuts, &DesktopShortcuts::changed, this, &Backend::keybindsChanged);
+    if (dataDir.isEmpty())
+        QTimer::singleShot(0, this, &Backend::registerDesktopShortcuts);
     connect(m_picker, &FilePicker::openSelected, this, &Backend::importPreset);
     connect(m_picker, &FilePicker::exportSelected, this, [this](const QUrl &url) { exportPreset(url, m_pendingExport); });
     connect(m_picker, &FilePicker::failed, this, [this](const QString &message) { report(message, true); });
@@ -123,7 +155,8 @@ void Backend::load() {
         if (bytes.size() <= maxStateBytes)
             data = QJsonDocument::fromJson(bytes).object();
     }
-    if (data.value("version").toDouble() != 1 || !data.value("presets").isArray()
+    const auto version = data.value("version").toDouble();
+    if ((version != 1 && version != 2) || !data.value("presets").isArray()
         || !data.value("profile").isObject() || !data.value("settings").isObject()) {
         m_unreadable = true;
         report(tr("Local data could not be loaded. The original state file has been kept."), true);
@@ -131,14 +164,24 @@ void Backend::load() {
     }
     m_settings = normalizeSettings(data.value("settings").toObject().toVariantMap());
     m_profile = Preset::normalized(data.value("profile").toObject().toVariantMap());
+    QSet<QString> seen;
     for (const QJsonValue &entry : data.value("presets").toArray()) {
         const auto item = entry.toObject();
         const QString id = item.value("id").toString();
         const QString name = Preset::cleanName(item.value("name").toString());
         const auto profile = item.value("profile").toObject().toVariantMap();
-        if (!QUuid(id).isNull() && preset(id).isEmpty() && !name.isEmpty() && name.size() <= 48
-            && Preset::valid(profile) && m_users.size() < maxPresets)
-            m_users.append(makePreset(id, name, profile, false, item.value("imported").toBool()));
+        if (!QUuid(id).isNull() && !seen.contains(id) && !name.isEmpty() && name.size() <= 48
+            && Preset::valid(profile)) {
+            seen.insert(id);
+            auto saved = makePreset(id, name, profile, false, item.value("imported").toBool());
+            saved["category"] = Preset::cleanName(item.value("category").toString()).left(48);
+            m_users.append(saved);
+        }
+    }
+    for (const QJsonValue &entry : data.value("recent").toArray()) {
+        const QString id = entry.toString();
+        if (!preset(id).isEmpty() && !m_recent.contains(id) && m_recent.size() < 12)
+            m_recent.append(id);
     }
     for (const QJsonValue &entry : data.value("favorites").toArray()) {
         const QString id = entry.toString();
@@ -151,20 +194,34 @@ void Backend::load() {
 }
 
 bool Backend::store(const QVariantList &users, const QStringList &favorites,
-                    const QVariantMap &settings, const QString &selection) {
+                    const QVariantMap &settings, const QString &selection, bool forceDraft) {
     if (m_unreadable) {
         report(tr("Cannot save while the existing state file is unreadable."), true);
         return false;
     }
-    const QJsonObject data = {{"version", 1}, {"profile", QJsonObject::fromVariantMap(m_profile)},
-                              {"presets", QJsonArray::fromVariantList(users)}, {"selected", selection},
-                              {"favorites", QJsonArray::fromStringList(favorites)},
+    const bool saveDraft = forceDraft || settings.value("autoSave").toBool();
+    Draft draft = saveDraft ? Draft{m_profile, selection} : m_saved;
+    if (!saveDraft && !draft.id.isEmpty()) {
+        const auto all = m_builtin + users;
+        if (std::none_of(all.cbegin(), all.cend(), [&draft](const QVariant &entry) {
+            return entry.toMap().value("id").toString() == draft.id;
+        }))
+            draft.id.clear();
+    }
+    // Older builds must not overwrite state containing layer and shortcut data.
+    const QJsonObject data = {{"version", 2}, {"profile", QJsonObject::fromVariantMap(draft.profile)},
+                              {"presets", QJsonArray::fromVariantList(users)}, {"selected", draft.id},
+                              {"favorites", QJsonArray::fromStringList(favorites)}, {"recent", QJsonArray::fromStringList(m_recent)},
                               {"settings", QJsonObject::fromVariantMap(settings)}};
+    const auto bytes = QJsonDocument(data).toJson(QJsonDocument::Compact);
     QString error;
-    if (!QDir().mkpath(m_dataDir))
+    if (bytes.size() > maxStateBytes)
+        error = tr("The local library exceeds the storage limit.");
+    else if (!QDir().mkpath(m_dataDir))
         error = tr("Could not create the data directory.");
-    else if (Preset::writeAtomic(m_dataDir + "/state.json", QJsonDocument(data).toJson(QJsonDocument::Compact), &error)) {
-        m_dirty = false;
+    else if (Preset::writeAtomic(m_dataDir + "/state.json", bytes, &error)) {
+        m_saved = draft;
+        m_dirty = m_saved.profile != m_profile || (m_saved.id != m_selected && !saveDraft);
         m_saveTimer.stop();
         return true;
     }
@@ -173,6 +230,8 @@ bool Backend::store(const QVariantList &users, const QStringList &favorites,
 }
 
 bool Backend::finish() {
+    if (!m_settings.value("autoSave").toBool())
+        return m_saved.profile == m_profile && m_saved.id == m_selected;
     return !m_dirty || store(m_users, m_favorites, m_settings, m_selected);
 }
 
@@ -182,6 +241,16 @@ QVariantList Backend::presets() const {
         auto item = value.toMap();
         item["favorite"] = m_favorites.contains(item.value("id").toString());
         result.append(item);
+    }
+    return result;
+}
+
+QVariantList Backend::recentPresets() const {
+    QVariantList result;
+    for (const QString &id : m_recent) {
+        const auto value = preset(id);
+        if (!value.isEmpty())
+            result.append(value);
     }
     return result;
 }
@@ -221,7 +290,8 @@ void Backend::applyDraft(const Draft &draft) {
     m_profile = draft.profile;
     m_selected = draft.id;
     m_dirty = true;
-    m_saveTimer.start();
+    if (m_settings.value("autoSave").toBool())
+        m_saveTimer.start();
     m_overlay.refresh(m_profile, m_settings);
     emit profileChanged();
     emit selectionChanged();
@@ -270,20 +340,36 @@ void Backend::applyPreset(const QString &id) {
         m_lastKey.clear();
         applyDraft({profile, id});
     }
+    if (m_recent.value(0) != id) {
+        m_recent.removeAll(id);
+        m_recent.prepend(id);
+        if (m_recent.size() > 12)
+            m_recent.removeLast();
+        emit recentChanged();
+        m_dirty = true;
+    }
+    if (!m_settings.value("autoSave").toBool()) {
+        if (!store(m_users, m_favorites, m_settings, m_selected, true))
+            return;
+    } else if (m_dirty) {
+        m_saveTimer.start();
+    }
     report(tr("Applied %1.").arg(entry.value("name").toString()));
 }
 
-bool Backend::addPreset(const QString &name, const QVariantMap &profile, bool imported) {
+bool Backend::addPreset(const QString &name, const QVariantMap &profile, bool imported, bool select, const QString &category) {
     const QString cleaned = Preset::cleanName(name);
-    if (cleaned.isEmpty() || cleaned.size() > 48 || m_users.size() >= maxPresets) {
-        report(tr("Use a name of 1–48 characters. The library holds up to 250 saved presets."), true);
+    if (cleaned.isEmpty() || cleaned.size() > 48) {
+        report(tr("Use a name of 1–48 characters."), true);
         return false;
     }
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     auto next = m_users;
-    next.append(makePreset(id, cleaned, profile, false, imported));
-    const QString selection = imported ? m_selected : id;
-    if (!store(next, m_favorites, m_settings, selection))
+    auto entry = makePreset(id, cleaned, profile, false, imported);
+    entry["category"] = category;
+    next.append(entry);
+    const QString selection = select ? id : m_selected;
+    if (!store(next, m_favorites, m_settings, selection, select))
         return false;
     m_users = next;
     m_selected = selection;
@@ -294,7 +380,15 @@ bool Backend::addPreset(const QString &name, const QVariantMap &profile, bool im
     return true;
 }
 
-bool Backend::savePreset(const QString &name) { return addPreset(name, m_profile, false); }
+bool Backend::savePreset(const QString &name) { return addPreset(name, m_profile, false, true); }
+
+void Backend::duplicatePreset(const QString &id) {
+    const auto entry = preset(id);
+    if (!entry.isEmpty()) {
+        const auto copyName = tr("%1 copy").arg(entry.value("name").toString().left(40));
+        addPreset(copyName, entry.value("profile").toMap(), false, false, entry.value("category").toString());
+    }
+}
 
 void Backend::updatePreset() {
     const int index = userIndex(m_selected);
@@ -304,11 +398,12 @@ void Backend::updatePreset() {
     auto item = next.at(index).toMap();
     item["profile"] = m_profile;
     next[index] = item;
-    if (!store(next, m_favorites, m_settings, m_selected))
+    if (!store(next, m_favorites, m_settings, m_selected, true))
         return;
     m_users = next;
     m_lastKey.clear();
     emit presetsChanged();
+    emit recentChanged();
     emit selectionChanged();
     report(tr("Updated %1.").arg(item.value("name").toString()));
 }
@@ -328,8 +423,24 @@ bool Backend::renamePreset(const QString &id, const QString &name) {
         return false;
     m_users = next;
     emit presetsChanged();
+    emit recentChanged();
     emit selectionChanged();
     report(tr("Renamed to %1.").arg(cleaned));
+    return true;
+}
+
+bool Backend::setCategory(const QString &id, const QString &category) {
+    const int index = userIndex(id);
+    if (index < 0)
+        return false;
+    auto next = m_users;
+    auto entry = next.at(index).toMap();
+    entry["category"] = Preset::cleanName(category).left(48);
+    next[index] = entry;
+    if (!store(next, m_favorites, m_settings, m_selected))
+        return false;
+    m_users = next;
+    emit presetsChanged();
     return true;
 }
 
@@ -339,20 +450,32 @@ void Backend::deletePreset(const QString &id) {
         return;
     auto next = m_users;
     auto favorites = m_favorites;
+    auto settings = m_settings;
+    auto bindings = settings.value("keybinds").toMap();
+    bindings.remove(id);
+    settings["keybinds"] = bindings;
     const QString name = next.takeAt(index).toMap().value("name").toString();
     favorites.removeAll(id);
     const QString selection = id == m_selected ? QString() : m_selected;
-    if (!store(next, favorites, m_settings, selection))
+    if (!store(next, favorites, settings, selection))
         return;
     m_users = next;
     m_favorites = favorites;
     m_selected = selection;
+    const bool refreshBindings = m_settings != settings;
+    m_settings = settings;
+    m_recent.removeAll(id);
     for (auto *history : {&m_undo, &m_redo})
         for (auto &draft : *history)
             if (draft.id == id)
                 draft.id.clear();
     emit presetsChanged();
+    emit recentChanged();
     emit selectionChanged();
+    if (refreshBindings) {
+        emit keybindsChanged();
+        registerDesktopShortcuts();
+    }
     report(tr("Deleted %1.").arg(name));
 }
 
@@ -390,7 +513,7 @@ bool Backend::importPreset(const QUrl &url) {
         report(error, true);
         return false;
     }
-    return addPreset(entry.value("name").toString(), entry.value("profile").toMap(), true);
+    return addPreset(entry.value("name").toString(), entry.value("profile").toMap(), true, false);
 }
 
 bool Backend::exportPreset(const QUrl &url, const QVariantMap &entry) {
@@ -429,9 +552,14 @@ void Backend::applySettings(const QVariantMap &settings) {
         return;
     }
     const bool startCheck = settings.value("autoUpdates").toBool() && !m_settings.value("autoUpdates").toBool();
+    const bool refreshBindings = settings.value("keybinds") != m_settings.value("keybinds");
     m_settings = settings;
     m_overlay.refresh(m_profile, m_settings);
     emit settingsChanged();
+    if (refreshBindings) {
+        emit keybindsChanged();
+        registerDesktopShortcuts();
+    }
     if (startCheck && updateSupported())
         checkUpdates();
 }
@@ -451,6 +579,26 @@ void Backend::centerOverlay() {
     applySettings(next);
 }
 
+void Backend::saveColor(const QString &color) {
+    if (!hexColor.match(color).hasMatch())
+        return;
+    auto colors = m_settings.value("colors").toStringList();
+    if (colors.contains(color))
+        return;
+    if (colors.size() >= 32) {
+        report(tr("The color palette is full. Press and hold a swatch to remove it."), true);
+        return;
+    }
+    colors.append(color);
+    setSetting("colors", colors);
+}
+
+void Backend::removeColor(const QString &color) {
+    auto colors = m_settings.value("colors").toStringList();
+    if (colors.removeAll(color))
+        setSetting("colors", colors);
+}
+
 bool Backend::writeAutostart(bool enabled) {
     QFile file(m_autostartPath);
     QString error;
@@ -459,7 +607,9 @@ bool Backend::writeAutostart(bool enabled) {
         ok = file.remove();
         error = file.errorString();
     } else if (!ok && QDir().mkpath(QFileInfo(m_autostartPath).absolutePath())) {
-        QString path = QCoreApplication::applicationFilePath();
+        const QFileInfo appImage(qEnvironmentVariable("APPIMAGE"));
+        QString path = appImage.isAbsolute() && appImage.isFile() && appImage.isExecutable()
+            ? appImage.absoluteFilePath() : QCoreApplication::applicationFilePath();
         path.replace("\\", "\\\\\\\\").replace("\"", "\\\\\"").replace("$", "\\\\$").replace("`", "\\\\`").replace("%", "%%");
         const QByteArray content = "[Desktop Entry]\nType=Application\nName=Crosshairs\nExec=\"" + path.toUtf8() + "\"\n";
         ok = Preset::writeAtomic(m_autostartPath, content, &error);
@@ -496,6 +646,8 @@ void Backend::resetSettings() {
     m_settings = defaultSettings;
     m_overlay.disable();
     emit settingsChanged();
+    registerDesktopShortcuts();
+    emit keybindsChanged();
     report(tr("Settings reset."));
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "overlay.h"
+#include "desktopshortcuts.h"
 #include <QElapsedTimer>
 #include <QEventLoopLocker>
 #include <QProcess>
@@ -13,9 +14,14 @@ class FilePicker;
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap profile READ profile NOTIFY profileChanged)
+    Q_PROPERTY(QVariantList layers READ layers NOTIFY profileChanged)
     Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
+    Q_PROPERTY(QVariantList recentPresets READ recentPresets NOTIFY recentChanged)
+    Q_PROPERTY(QVariantList keybinds READ keybinds NOTIFY keybindsChanged)
+    Q_PROPERTY(QString shortcutStatus READ shortcutStatus NOTIFY keybindsChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QString activeName READ activeName NOTIFY selectionChanged)
+    Q_PROPERTY(QString activeId READ activeId NOTIFY selectionChanged)
     Q_PROPERTY(QString editingId READ editingId NOTIFY selectionChanged)
     Q_PROPERTY(bool overlayActive READ overlayActive NOTIFY overlayChanged)
     Q_PROPERTY(QStringList screens READ screens NOTIFY screensChanged)
@@ -28,9 +34,14 @@ public:
     explicit Backend(const QString &dataDir = {}, FilePicker *picker = nullptr, QObject *parent = nullptr);
     static QString defaultDataDirectory();
     QVariantMap profile() const { return m_profile; }
+    QVariantList layers() const;
     QVariantList presets() const;
+    QVariantList recentPresets() const;
+    QVariantList keybinds() const;
+    QString shortcutStatus() const { return m_shortcuts.status(); }
     QVariantMap settings() const;
     QString activeName() const;
+    QString activeId() const { return activeName().isEmpty() ? QString() : m_selected; }
     QString editingId() const;
     bool overlayActive() const { return m_overlay.active(); }
     QStringList screens() const { return m_overlay.screens(); }
@@ -40,12 +51,24 @@ public:
     bool updateBusy() const { return m_update.state() != QProcess::NotRunning; }
 
     Q_INVOKABLE void setProfile(const QString &key, const QVariant &value);
+    Q_INVOKABLE int addLayer(int shape);
+    Q_INVOKABLE void setLayer(int index, const QString &key, const QVariant &value);
+    Q_INVOKABLE int duplicateLayer(int index);
+    Q_INVOKABLE void deleteLayer(int index);
+    Q_INVOKABLE int moveLayer(int index, int delta);
+    Q_INVOKABLE void groupLayers(const QVariantList &indices);
+    Q_INVOKABLE void ungroupLayer(int index);
+    Q_INVOKABLE void beginLayerGesture();
+    Q_INVOKABLE void endLayerGesture();
+    Q_INVOKABLE void transformLayer(int index, int mode, qreal x, qreal y);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
     Q_INVOKABLE void applyPreset(const QString &id);
     Q_INVOKABLE bool savePreset(const QString &name);
     Q_INVOKABLE void updatePreset();
     Q_INVOKABLE bool renamePreset(const QString &id, const QString &name);
+    Q_INVOKABLE bool setCategory(const QString &id, const QString &category);
+    Q_INVOKABLE void duplicatePreset(const QString &id);
     Q_INVOKABLE void deletePreset(const QString &id);
     Q_INVOKABLE void toggleFavorite(const QString &id);
     Q_INVOKABLE void chooseImport();
@@ -53,6 +76,11 @@ public:
     bool importPreset(const QUrl &url);
     bool exportPreset(const QUrl &url, const QVariantMap &preset);
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
+    Q_INVOKABLE void saveColor(const QString &color);
+    Q_INVOKABLE void removeColor(const QString &color);
+    Q_INVOKABLE bool recordKeybind(const QString &id, int key, int modifiers, bool desktop);
+    Q_INVOKABLE void removeKeybind(const QString &id);
+    Q_INVOKABLE void registerDesktopShortcuts();
     Q_INVOKABLE void setAutostart(bool enabled);
     Q_INVOKABLE void resetSettings();
     Q_INVOKABLE void centerOverlay();
@@ -64,6 +92,8 @@ public:
 signals:
     void profileChanged();
     void presetsChanged();
+    void recentChanged();
+    void keybindsChanged();
     void settingsChanged();
     void selectionChanged();
     void overlayChanged();
@@ -75,10 +105,12 @@ private:
     struct Draft { QVariantMap profile; QString id; };
     void load();
     bool store(const QVariantList &users, const QStringList &favorites, const QVariantMap &settings,
-               const QString &selection);
+               const QString &selection, bool forceDraft = false);
     QVariantMap preset(const QString &id) const;
     int userIndex(const QString &id) const;
-    bool addPreset(const QString &name, const QVariantMap &profile, bool imported);
+    bool addPreset(const QString &name, const QVariantMap &profile, bool imported, bool select,
+                   const QString &category = {});
+    void replaceLayers(const QVariantList &layers, const QString &editKey = {});
     void applyDraft(const Draft &draft);
     void remember();
     void report(const QString &message, bool error = false);
@@ -93,15 +125,20 @@ private:
     QVariantList m_builtin;
     QVariantList m_users;
     QStringList m_favorites;
+    QStringList m_recent;
     QString m_selected;
+    Draft m_saved;
     QList<Draft> m_undo;
     QList<Draft> m_redo;
     QString m_lastKey;
     QElapsedTimer m_editClock;
     QTimer m_saveTimer;
     bool m_dirty = false;
+    bool m_gestureActive = false;
+    bool m_gestureChanged = false;
     bool m_unreadable = false;
     Overlay m_overlay;
+    DesktopShortcuts m_shortcuts;
     FilePicker *m_picker;
     QVariantMap m_pendingExport;
     QString m_notice;

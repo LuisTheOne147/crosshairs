@@ -1,4 +1,5 @@
 #include "preset.h"
+#include "layerdesign.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -45,10 +46,22 @@ QVariantMap Preset::normalized(const QVariantMap &profile) {
             result[it.key()] = value.toString().toLower();
         }
     }
+    if (profile.contains("layers")) {
+        QVariantList layers;
+        const auto entries = profile.value("layers").toList();
+        for (const auto &entry : entries.mid(0, LayerDesign::maxLayers))
+            layers.append(LayerDesign::normalize(entry.toMap()));
+        result["layers"] = layers;
+    }
     return result;
 }
 
 bool Preset::valid(const QVariantMap &profile) {
+    if (profile.contains("layers")) {
+        const auto layers = profile.value("layers");
+        return layers.metaType().id() == QMetaType::QVariantList && LayerDesign::valid(layers.toList())
+            && profile.value("dynamic").metaType().id() == QMetaType::Bool;
+    }
     for (const auto &number : numbers) {
         const QJsonValue value = QJsonValue::fromVariant(profile.value(number.key));
         if (!value.isDouble())
@@ -75,7 +88,7 @@ QString Preset::cleanName(const QString &name) {
 }
 
 QJsonObject Preset::document(const QString &name, const QVariantMap &profile) {
-    return {{"format", "crosshairs-preset"}, {"version", 1}, {"name", name},
+    return {{"format", "crosshairs-preset"}, {"version", profile.contains("layers") ? 2 : 1}, {"name", name},
             {"profile", QJsonObject::fromVariantMap(profile)}};
 }
 
@@ -94,8 +107,10 @@ QVariantMap Preset::read(const QUrl &url, QString *error) {
     const QString name = cleanName(doc.value("name").toString());
     const QVariantMap profile = doc.value("profile").toObject().toVariantMap();
     const QString format = doc.value("format").toString();
+    const int version = profile.contains("layers") ? 2 : 1;
     if (data.size() > maxFileBytes || (format != "crosshairs-preset" && format != "crossharis-preset")
-        || doc.value("version").toDouble() != 1 || name.isEmpty() || name.size() > 48 || !valid(profile)) {
+        || doc.value("version").toDouble() != version || (version == 2 && format != "crosshairs-preset")
+        || name.isEmpty() || name.size() > 48 || !valid(profile)) {
         *error = PresetMessages::tr("Invalid or unsupported Crosshairs preset.");
         return {};
     }
