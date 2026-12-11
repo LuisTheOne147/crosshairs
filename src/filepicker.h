@@ -1,0 +1,20 @@
+#pragma once
+
+#include <QObject>
+#include <QUrl>
+
+class FilePicker : public QObject {
+    Q_OBJECT
+
+public:
+    explicit FilePicker(QObject *parent = nullptr) : QObject(parent) {}
+    virtual ~FilePicker() = default;
+
+    virtual void openPreset() = 0;
+    virtual void exportPreset(const QString &suggestedName) = 0;
+
+signals:
+    void openSelected(const QUrl &url);
+    void exportSelected(const QUrl &url);
+    void failed(const QString &message);
+};
