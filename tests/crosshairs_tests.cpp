@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -175,7 +176,7 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
 
 } // namespace
 
-class CrossharisTests : public QObject {
+class CrosshairsTests : public QObject {
     Q_OBJECT
 
 private slots:
@@ -220,6 +221,39 @@ private slots:
         QCOMPARE(backend.presets().size(), 6);
     }
 
+    void renamedAppKeepsExistingStateAndAutostart() {
+        QTemporaryDir dir;
+        const QString appName = QCoreApplication::applicationName();
+        const QByteArray dataHome = qgetenv("XDG_DATA_HOME");
+        const QByteArray configHome = qgetenv("XDG_CONFIG_HOME");
+        const auto restore = qScopeGuard([&] {
+            QCoreApplication::setApplicationName(appName);
+            dataHome.isNull() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", dataHome);
+            configHome.isNull() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", configHome);
+        });
+        QCoreApplication::setApplicationName("crosshairs");
+        qputenv("XDG_DATA_HOME", dir.filePath("data").toUtf8());
+        qputenv("XDG_CONFIG_HOME", dir.filePath("config").toUtf8());
+        const QString legacyData = dir.filePath("data/crossharis");
+        const QString legacyEntry = dir.filePath("config/autostart/crossharis.desktop");
+        {
+            Backend original(legacyData);
+            QVERIFY(original.savePreset("Practice"));
+        }
+        QVERIFY(QDir().mkpath(QFileInfo(legacyEntry).absolutePath()));
+        QVERIFY(write(legacyEntry, "[Desktop Entry]\nType=Application\nName=Crossharis\nExec=crossharis\n"));
+
+        QCOMPARE(Backend::defaultDataDirectory(), legacyData);
+        Backend renamed;
+        QCOMPARE(renamed.activeName(), "Practice");
+        QVERIFY(renamed.settings().value("autostart").toBool());
+        QVERIFY(!QFileInfo::exists(legacyEntry));
+        QFile entry(dir.filePath("config/autostart/crosshairs.desktop"));
+        QVERIFY(entry.open(QIODevice::ReadOnly));
+        QVERIFY(entry.readAll().contains("Name=Crosshairs\n"));
+        QVERIFY(QFileInfo::exists(legacyData + "/state.json"));
+    }
+
     void sharedJsonRoundTripAndValidation() {
         QTemporaryDir dir;
         TestPicker picker;
@@ -230,14 +264,22 @@ private slots:
         QCOMPARE(picker.exportName, "Vector-Mint.json");
         const QUrl path = QUrl::fromLocalFile(dir.filePath("shared.json"));
         emit picker.exportSelected(path);
+        QFile exported(path.toLocalFile());
+        QVERIFY(exported.open(QIODevice::ReadOnly));
+        auto document = QJsonDocument::fromJson(exported.readAll()).object();
+        exported.close();
+        QCOMPARE(document.value("format").toString(), "crosshairs-preset");
         QVERIFY(backend.importPreset(path));
         const QVariantMap entry = backend.presets().last().toMap();
         QVERIFY(entry.value("imported").toBool());
         QCOMPARE(entry.value("profile").toMap(), Preset::defaults());
+        document["format"] = "crossharis-preset";
+        QVERIFY(write(path.toLocalFile(), QJsonDocument(document).toJson()));
+        QVERIFY(backend.importPreset(path));
         QVERIFY(write(path.toLocalFile(), "{\"version\":8}"));
         QVERIFY(!backend.importPreset(path));
         QVERIFY(backend.noticeError());
-        QCOMPARE(backend.presets().size(), 7);
+        QCOMPARE(backend.presets().size(), 8);
         const auto stateFile = QUrl::fromLocalFile(dir.filePath("state.json"));
         QVERIFY(!backend.exportPreset(stateFile, entry));
     }
@@ -271,7 +313,7 @@ private slots:
             const auto monitors = QJsonDocument::fromJson(hyprctl.readAllStandardOutput()).object();
             for (const auto &monitor : monitors) {
                 for (const auto &surface : monitor.toObject().value("levels").toObject().value("3").toArray())
-                    if (surface.toObject().value("namespace").toString() == "crossharis-overlay")
+                    if (surface.toObject().value("namespace").toString() == "crosshairs-overlay")
                         return surface.toObject();
             }
             return QJsonObject();
@@ -559,5 +601,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(CrossharisTests)
-#include "crossharis_tests.moc"
+QTEST_MAIN(CrosshairsTests)
+#include "crosshairs_tests.moc"

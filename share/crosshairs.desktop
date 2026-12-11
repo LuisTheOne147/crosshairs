@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Crossharis
+Name=Crosshairs
 Comment=Design crosshairs and display them with a Wayland overlay
 Comment[de]=Fadenkreuze gestalten und als Wayland-Overlay anzeigen
 Comment[da]=Design sigtekorn og vis dem som et Wayland-overlay
-Exec=crossharis
-Icon=crossharis
+Exec=crosshairs
+Icon=crosshairs
 Terminal=false
 Categories=Utility;
-StartupWMClass=crossharis
+StartupWMClass=crosshairs

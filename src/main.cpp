@@ -1,4 +1,4 @@
-// Crossharis — Wayland crosshair editor and overlay.
+// Crosshairs — Wayland crosshair editor and overlay.
 
 #include <QCommandLineParser>
 #include <QDir>
@@ -11,7 +11,6 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
@@ -28,20 +27,20 @@ int main(int argc, char *argv[]) {
                      || QByteArray(argv[1]) == "-v"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
-    app.setApplicationName("crossharis");
+    app.setApplicationName("crosshairs");
     app.setApplicationVersion("0.1.0");
 
-    // Matches the window to crossharis.desktop, so the compositor (Wayland app_id)
+    // Matches the window to crosshairs.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
     // a run from build/, and needs qt6-svg's icon engine.
-    app.setDesktopFileName("crossharis");
-    app.setWindowIcon(QIcon::fromTheme("crossharis", QIcon(":/crossharis.svg")));
+    app.setDesktopFileName("crosshairs");
+    app.setWindowIcon(QIcon::fromTheme("crosshairs", QIcon(":/crosshairs.svg")));
     QCommandLineParser parser;
-    parser.setApplicationDescription("Crossharis crosshair editor. Open with no arguments, or validate a preset with check.");
+    parser.setApplicationDescription("Crosshairs editor. Open with no arguments, or validate a preset with check.");
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addOption({"json", "Write the validated preset as JSON."});
-    parser.addPositionalArgument("check", "Validate a Crossharis preset.", "check <file>");
+    parser.addPositionalArgument("check", "Validate a Crosshairs preset.", "check <file>");
     parser.process(app);
     auto arguments = parser.positionalArguments();
     if (arguments.value(0) == "check" && arguments.size() == 2) {
@@ -69,11 +68,14 @@ int main(int argc, char *argv[]) {
     Theme theme;
     const bool look = qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
     std::unique_ptr<QTemporaryDir> lookData;
-    if (look)
+    if (look) {
         lookData = std::make_unique<QTemporaryDir>();
-    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        if (!lookData->isValid())
+            return 1;
+    }
     std::unique_ptr<QLockFile> lock;
     if (!look) {
+        const QString dataDir = Backend::defaultDataDirectory();
         if (!QDir().mkpath(dataDir)) {
             QTextStream(stderr) << "Cannot create " << dataDir << Qt::endl;
             return 1;
@@ -81,13 +83,13 @@ int main(int argc, char *argv[]) {
         lock = std::make_unique<QLockFile>(dataDir + "/session.lock");
         lock->setStaleLockTime(0);
         if (!lock->tryLock()) {
-            QTextStream(stderr) << "Crossharis is already running or cannot lock its data directory." << Qt::endl;
+            QTextStream(stderr) << "Crosshairs is already running or cannot lock its data directory." << Qt::endl;
             return 1;
         }
     }
     Backend backend(look ? lookData->path() : QString());
-    if (look && qEnvironmentVariableIsSet("CROSSHARIS_LOOK_THEME"))
-        backend.setSetting("theme", qEnvironmentVariable("CROSSHARIS_LOOK_THEME"));
+    if (look && qEnvironmentVariableIsSet("CROSSHAIRS_LOOK_THEME"))
+        backend.setSetting("theme", qEnvironmentVariable("CROSSHAIRS_LOOK_THEME"));
     const auto refreshLanguage = [&] { translator.setLanguageOverride(backend.settings().value("language").toString()); };
     refreshLanguage();
     QObject::connect(&backend, &Backend::settingsChanged, &translator, refreshLanguage);

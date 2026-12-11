@@ -46,7 +46,7 @@ void PortalFilePicker::requestFile(const QString &method, const QString &title, 
     }
 
     // Subscribe before the call so an immediate response is never lost.
-    const QString token = "crossharis_" + QUuid::createUuid().toString(QUuid::Id128);
+    const QString token = "crosshairs_" + QUuid::createUuid().toString(QUuid::Id128);
     options.insert("handle_token", token);
     options.insert("modal", true);
     QString sender = bus.baseService().mid(1).replace('.', '_');

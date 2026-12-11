@@ -75,7 +75,7 @@ QString Preset::cleanName(const QString &name) {
 }
 
 QJsonObject Preset::document(const QString &name, const QVariantMap &profile) {
-    return {{"format", "crossharis-preset"}, {"version", 1}, {"name", name},
+    return {{"format", "crosshairs-preset"}, {"version", 1}, {"name", name},
             {"profile", QJsonObject::fromVariantMap(profile)}};
 }
 
@@ -93,9 +93,10 @@ QVariantMap Preset::read(const QUrl &url, QString *error) {
     const auto doc = QJsonDocument::fromJson(data).object();
     const QString name = cleanName(doc.value("name").toString());
     const QVariantMap profile = doc.value("profile").toObject().toVariantMap();
-    if (data.size() > maxFileBytes || doc.value("format").toString() != "crossharis-preset"
+    const QString format = doc.value("format").toString();
+    if (data.size() > maxFileBytes || (format != "crosshairs-preset" && format != "crossharis-preset")
         || doc.value("version").toDouble() != 1 || name.isEmpty() || name.size() > 48 || !valid(profile)) {
-        *error = PresetMessages::tr("Invalid or unsupported Crossharis preset.");
+        *error = PresetMessages::tr("Invalid or unsupported Crosshairs preset.");
         return {};
     }
     return {{"name", name}, {"profile", normalized(profile)}};

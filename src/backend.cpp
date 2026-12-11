@@ -43,11 +43,23 @@ QVariantMap normalizeSettings(const QVariantMap &input) {
 }
 }
 
+QString Backend::defaultDataDirectory() {
+    const QDir current(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+    const QDir legacy(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/crossharis");
+    // Keep using existing data in place, including the lock shared with older builds.
+    if (!current.exists("state.json") && !current.exists("session.lock")
+        && (legacy.exists("state.json") || legacy.exists("session.lock")))
+        return legacy.path();
+    return current.path();
+}
+
 Backend::Backend(const QString &dataDir, FilePicker *picker, QObject *parent)
     : QObject(parent),
-      m_dataDir(dataDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) : dataDir),
+      m_dataDir(dataDir.isEmpty() ? defaultDataDirectory() : dataDir),
       m_autostartPath((dataDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) : dataDir)
-                      + "/autostart/crossharis.desktop"),
+                      + "/autostart/crosshairs.desktop"),
+      m_legacyAutostartPath(dataDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
+                                              + "/autostart/crossharis.desktop" : QString()),
       m_profile(Preset::defaults()), m_settings(defaultSettings),
       m_picker(picker ? picker : new PortalFilePicker(this)) {
     m_builtin = {
@@ -61,8 +73,10 @@ Backend::Backend(const QString &dataDir, FilePicker *picker, QObject *parent)
     };
     m_selected = "vector";
     load();
+    if (!m_legacyAutostartPath.isEmpty() && QFileInfo::exists(m_legacyAutostartPath))
+        writeAutostart(true);
 
-    if (QCoreApplication::applicationFilePath() == "/usr/bin/crossharis")
+    if (QCoreApplication::applicationFilePath() == "/usr/bin/crosshairs")
         m_updateCommand = QStandardPaths::findExecutable("checkupdates");
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(240);
@@ -84,14 +98,14 @@ Backend::Backend(const QString &dataDir, FilePicker *picker, QObject *parent)
     connect(&m_update, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         m_updateDeadline.stop();
         const QString output = QString::fromUtf8(m_update.readAllStandardOutput());
-        static const QRegularExpression available("(?:^|\\n)crossharis\\s+\\S+\\s+->\\s+(\\S+)");
+        static const QRegularExpression available("(?:^|\\n)crosshairs\\s+\\S+\\s+->\\s+(\\S+)");
         const auto match = available.match(output);
         if (status != QProcess::NormalExit || (code != 0 && code != 2))
             report(tr("Update check failed. Try again when online."), true);
         else if (match.hasMatch())
-            report(tr("Crossharis %1 is available. Update through Omarchy.").arg(match.captured(1)));
+            report(tr("Crosshairs %1 is available. Update through Omarchy.").arg(match.captured(1)));
         else
-            report(tr("No Crossharis package update was found."));
+            report(tr("No Crosshairs package update was found."));
         m_updateLocker.reset();
     });
     m_updateDeadline.setSingleShot(true);
@@ -402,7 +416,8 @@ bool Backend::exportPreset(const QUrl &url, const QVariantMap &entry) {
 
 QVariantMap Backend::settings() const {
     auto result = m_settings;
-    result["autostart"] = QFileInfo::exists(m_autostartPath);
+    result["autostart"] = QFileInfo::exists(m_autostartPath)
+        || (!m_legacyAutostartPath.isEmpty() && QFileInfo::exists(m_legacyAutostartPath));
     return result;
 }
 
@@ -438,20 +453,25 @@ void Backend::centerOverlay() {
 
 bool Backend::writeAutostart(bool enabled) {
     QFile file(m_autostartPath);
-    if (enabled == file.exists())
-        return true;
     QString error;
-    bool ok = false;
-    if (!enabled) {
+    bool ok = enabled == file.exists();
+    if (!ok && !enabled) {
         ok = file.remove();
         error = file.errorString();
-    } else if (QDir().mkpath(QFileInfo(m_autostartPath).absolutePath())) {
+    } else if (!ok && QDir().mkpath(QFileInfo(m_autostartPath).absolutePath())) {
         QString path = QCoreApplication::applicationFilePath();
         path.replace("\\", "\\\\\\\\").replace("\"", "\\\\\"").replace("$", "\\\\$").replace("`", "\\\\`").replace("%", "%%");
-        const QByteArray content = "[Desktop Entry]\nType=Application\nName=Crossharis\nExec=\"" + path.toUtf8() + "\"\n";
+        const QByteArray content = "[Desktop Entry]\nType=Application\nName=Crosshairs\nExec=\"" + path.toUtf8() + "\"\n";
         ok = Preset::writeAtomic(m_autostartPath, content, &error);
-    } else {
+    } else if (!ok) {
         error = tr("Could not create the autostart directory.");
+    }
+    if (ok && !m_legacyAutostartPath.isEmpty()) {
+        QFile legacy(m_legacyAutostartPath);
+        if (legacy.exists() && !legacy.remove()) {
+            ok = false;
+            error = legacy.errorString();
+        }
     }
     if (!ok)
         report(tr("Could not change launch at login: %1").arg(error), true);

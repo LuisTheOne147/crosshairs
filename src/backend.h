@@ -26,6 +26,7 @@ class Backend : public QObject {
 
 public:
     explicit Backend(const QString &dataDir = {}, FilePicker *picker = nullptr, QObject *parent = nullptr);
+    static QString defaultDataDirectory();
     QVariantMap profile() const { return m_profile; }
     QVariantList presets() const;
     QVariantMap settings() const;
@@ -86,6 +87,7 @@ private:
 
     QString m_dataDir;
     QString m_autostartPath;
+    QString m_legacyAutostartPath;
     QVariantMap m_profile;
     QVariantMap m_settings;
     QVariantList m_builtin;

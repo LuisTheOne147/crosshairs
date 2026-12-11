@@ -1,5 +1,5 @@
 import QtQuick
-import Crossharis
+import Crosshairs
 
 Rectangle {
     id: stage

@@ -54,7 +54,7 @@ void Overlay::enable(const QVariantMap &profile, const QVariantMap &settings) {
     m_window->setScreen(m_screen);
     m_window->setFlags(Qt::FramelessWindowHint | Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus);
     auto *layer = LayerShellQt::Window::get(m_window.get());
-    layer->setScope("crossharis-overlay");
+    layer->setScope("crosshairs-overlay");
     layer->setLayer(LayerShellQt::Window::LayerOverlay);
     layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
     layer->setActivateOnShow(false);

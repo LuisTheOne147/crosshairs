@@ -6,7 +6,7 @@
         <file>Caption.qml</file>
         <file>ColorEditor.qml</file>
         <file>SliderRow.qml</file>
-        <file alias="crossharis.svg">../share/crossharis.svg</file>
+        <file alias="crosshairs.svg">../share/crosshairs.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
         <file alias="i18n/de.json">i18n/de.json</file>

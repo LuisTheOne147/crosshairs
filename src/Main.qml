@@ -11,7 +11,7 @@ ApplicationWindow {
     minimumWidth: 840
     minimumHeight: 560
     visible: true
-    title: "Crossharis"
+    title: "Crosshairs"
     color: paletteUi.base
     Material.theme: paletteUi.light ? Material.Light : Material.Dark
     Material.accent: paletteUi.accent
@@ -29,7 +29,7 @@ ApplicationWindow {
         qsTr("Fine-tune every detail. Changes appear live."),
         qsTr("Find a starting point or manage your own collection."),
         qsTr("Share and discover crosshairs through preset files."),
-        qsTr("Make Crossharis fit your setup.")
+        qsTr("Make Crosshairs fit your setup.")
     ]
     onClosing: close => {
         if (!quitWithoutSaving && !backend.finish()) {
@@ -124,12 +124,12 @@ ApplicationWindow {
                         Layout.bottomMargin: 27
                         spacing: 10
                         Image {
-                            source: "qrc:/crossharis.svg"
+                            source: "qrc:/crosshairs.svg"
                             sourceSize: Qt.size(34, 34)
                             Layout.preferredWidth: 34
                             Layout.preferredHeight: 34
                         }
-                        Heading { text: "Crossharis"; font.pixelSize: 21 }
+                        Heading { text: "Crosshairs"; font.pixelSize: 21 }
                     }
                     Caption {
                         text: qsTr("WORKSPACE")
@@ -182,7 +182,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: 4
                         Caption {
-                            text: "C R O S S H A R I S   /   0" + (win.page + 1)
+                            text: "C R O S S H A I R S   /   0" + (win.page + 1)
                             color: paletteUi.accent
                             font.pixelSize: 10
                             font.weight: Font.Bold
@@ -496,7 +496,7 @@ ApplicationWindow {
                                 Caption {
                                     Layout.fillWidth: true
                                     wrapMode: Text.Wrap
-                                    text: qsTr("Import a Crossharis JSON shared with you, or export your current crosshair to share it. Imported designs also appear in Presets.")
+                                    text: qsTr("Import a Crosshairs JSON shared with you, or export your current crosshair to share it. Imported designs also appear in Presets.")
                                 }
                                 RowLayout {
                                     AimButton { text: qsTr("Import shared crosshair"); primary: true; onClicked: backend.chooseImport() }
@@ -569,7 +569,7 @@ ApplicationWindow {
                                         ComboBox {
                                             readonly property var codes: ["dark", "light", "system"]
                                             Layout.preferredWidth: 196
-                                            model: [qsTr("Crossharis Dark"), qsTr("Crossharis Light"), qsTr("System")]
+                                            model: [qsTr("Crosshairs Dark"), qsTr("Crosshairs Light"), qsTr("System")]
                                             currentIndex: codes.indexOf(backend.settings.theme)
                                             onActivated: index => backend.setSetting("theme", codes[index])
                                             Accessible.name: qsTr("Theme")
@@ -652,7 +652,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         wrapMode: Text.Wrap
                                         text: backend.updateSupported
-                                              ? qsTr("Checks available when Crossharis is packaged. Install updates with Omarchy.")
+                                              ? qsTr("Checks available when Crosshairs is packaged. Install updates with Omarchy.")
                                               : qsTr("This local build has no update channel. Update it by installing a newer build.")
                                     }
                                     AimButton {

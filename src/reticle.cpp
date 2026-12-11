@@ -7,7 +7,7 @@
 #include <QtQml/qqmlextensionplugin.h>
 #include <cmath>
 
-Q_IMPORT_QML_PLUGIN(CrossharisPlugin)
+Q_IMPORT_QML_PLUGIN(CrosshairsPlugin)
 
 Reticle::Reticle(QQuickItem *parent) : QQuickPaintedItem(parent), m_profile(Preset::defaults()) {
     setFillColor(Qt::transparent);
