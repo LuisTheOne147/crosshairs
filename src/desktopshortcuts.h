@@ -2,6 +2,7 @@
 
 #include <QDBusObjectPath>
 #include <QObject>
+#include <QSet>
 #include <QTimer>
 #include <QVariantMap>
 #include <memory>
@@ -38,6 +39,7 @@ private:
     QString m_status;
     QVariantList m_bindings;
     QVariantMap m_registered;
+    QSet<QString> m_sessionBindings;
     QString m_request;
     QString m_session;
     quint64 m_generation = 0;

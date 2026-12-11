@@ -19,7 +19,7 @@ Item {
                 Caption {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: qsTr("Use a function key or a combination such as Ctrl+Alt+1. Enable desktop-wide shortcuts to switch designs when the app is in the background.")
+                    text: qsTr("Record a keyboard key, a mouse button, or a combination. Desktop-wide bindings depend on your Linux session.")
                 }
                 Caption {
                     Layout.fillWidth: true
@@ -72,6 +72,12 @@ Item {
                         }
                     }
                     AimButton {
+                        visible: backend.hyprland && !!entry.binding && entry.binding.desktop
+                        implicitHeight: 34
+                        text: qsTr("Copy Hyprland binding")
+                        onClicked: backend.copyHyprlandBind(entry.modelData.id)
+                    }
+                    AimButton {
                         visible: !!entry.binding
                         implicitHeight: 34
                         text: qsTr("Remove")
@@ -96,7 +102,7 @@ Item {
         width: 410
         closePolicy: Popup.NoAutoClose
         background: Surface {}
-        onOpened: capture.forceActiveFocus()
+        onOpened: { capture.modifierCandidate = 0; capture.forceActiveFocus() }
         contentItem: ColumnLayout {
             CheckBox {
                 id: global
@@ -110,18 +116,38 @@ Item {
                 border.color: paletteUi.accent
                 Item {
                     id: capture
+                    objectName: "shortcutCapture"
                     anchors.fill: parent
                     activeFocusOnTab: true
-                    Caption { anchors.centerIn: parent; text: qsTr("Press your shortcut now") }
+                    property int modifierCandidate: 0
+                    Caption { anchors.centerIn: parent; text: qsTr("Press a key or click a mouse button here") }
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.AllButtons
+                        onPressed: mouse => {
+                            capture.modifierCandidate = 0
+                            if (backend.recordMousebind(recorder.presetId, mouse.button, mouse.modifiers, global.checked))
+                                recorder.close()
+                        }
+                    }
                     Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Escape) {
-                            event.accepted = true
+                        event.accepted = true
+                        if (event.isAutoRepeat)
+                            return
+                        if ([Qt.Key_Control, Qt.Key_Alt, Qt.Key_Shift, Qt.Key_Meta, Qt.Key_AltGr].includes(event.key)) {
+                            capture.modifierCandidate = event.key
+                            return
+                        }
+                        capture.modifierCandidate = 0
+                        if (backend.recordKeybind(recorder.presetId, event.key, event.modifiers, global.checked, event.nativeScanCode))
                             recorder.close()
-                        } else if (backend.recordKeybind(recorder.presetId, event.key, event.modifiers, global.checked)) {
+                    }
+                    Keys.onReleased: event => {
+                        if (!event.isAutoRepeat && event.key === capture.modifierCandidate) {
                             event.accepted = true
-                            recorder.close()
-                        } else if (event.key !== Qt.Key_Tab && event.key !== Qt.Key_Backtab) {
-                            event.accepted = true
+                            capture.modifierCandidate = 0
+                            if (backend.recordKeybind(recorder.presetId, event.key, event.modifiers, global.checked, event.nativeScanCode))
+                                recorder.close()
                         }
                     }
                 }

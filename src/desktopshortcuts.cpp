@@ -1,4 +1,5 @@
 #include "desktopshortcuts.h"
+#include "shortcutinput.h"
 #include "x11shortcuts.h"
 
 #include <QDBusArgument>
@@ -8,8 +9,8 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QGuiApplication>
-#include <QKeySequence>
 #include <QUuid>
+#include <algorithm>
 
 namespace {
 const QString service = "org.freedesktop.portal.Desktop";
@@ -19,19 +20,18 @@ const QString requestInterface = "org.freedesktop.portal.Request";
 const QString sessionInterface = "org.freedesktop.portal.Session";
 using Shortcuts = QList<QPair<QString, QVariantMap>>;
 
-QString preferredTrigger(const QString &sequence) {
-    const auto combination = QKeySequence::fromString(sequence, QKeySequence::PortableText)[0];
-    const auto modifiers = combination.keyboardModifiers();
+bool hyprlandWayland() {
+    return QGuiApplication::platformName().startsWith("wayland") && qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE");
+}
+
+QString preferredTrigger(const QVariantMap &binding) {
+    const auto modifiers = ShortcutInput::modifiers(binding.value("modifiers").toInt());
     QStringList parts;
     if (modifiers.testFlag(Qt::ControlModifier)) parts << "CTRL";
     if (modifiers.testFlag(Qt::AltModifier)) parts << "ALT";
     if (modifiers.testFlag(Qt::ShiftModifier)) parts << "SHIFT";
     if (modifiers.testFlag(Qt::MetaModifier)) parts << "LOGO";
-    const int key = combination.key();
-    if (key >= Qt::Key_F1 && key <= Qt::Key_F35)
-        parts << QString("F%1").arg(key - Qt::Key_F1 + 1);
-    else
-        parts << QChar(key).toLower();
+    parts << ShortcutInput::xkbName(binding.value("key").toInt(), modifiers.toInt());
     return parts.join('+');
 }
 }
@@ -71,6 +71,18 @@ void DesktopShortcuts::bind(const QVariantList &bindings) {
         return;
     }
 #endif
+    if (!hyprlandWayland()) {
+        m_bindings.erase(std::remove_if(m_bindings.begin(), m_bindings.end(), [](const QVariant &entry) {
+            const auto binding = entry.toMap();
+            return binding.value("button").toInt() != 0
+                || ShortcutInput::xkbName(binding.value("key").toInt(), binding.value("modifiers").toInt()).isEmpty();
+        }), m_bindings.end());
+    }
+    if (m_bindings.isEmpty()) {
+        m_status = tr("This desktop shortcut portal supports keyboard shortcuts only.");
+        emit changed();
+        return;
+    }
 
     if (!m_portalConnected) {
         qDBusRegisterMetaType<Shortcuts::value_type>();
@@ -136,9 +148,10 @@ void DesktopShortcuts::onResponse(uint code, const QVariantMap &results) {
         Shortcuts shortcuts;
         for (const auto &entry : m_bindings) {
             const auto binding = entry.toMap();
-            shortcuts.append({binding.value("id").toString(),
-                              {{"description", binding.value("description")},
-                               {"preferred_trigger", preferredTrigger(binding.value("sequence").toString())}}});
+            QVariantMap options{{"description", binding.value("description")}};
+            if (!hyprlandWayland())
+                options["preferred_trigger"] = preferredTrigger(binding);
+            shortcuts.append({binding.value("id").toString(), options});
         }
         request("BindShortcuts", {QVariant::fromValue(QDBusObjectPath(m_session)), QVariant::fromValue(shortcuts), QString()});
         return;
@@ -149,15 +162,23 @@ void DesktopShortcuts::onResponse(uint code, const QVariantMap &results) {
 
 void DesktopShortcuts::setRegistered(const Shortcuts &shortcuts) {
     m_registered.clear();
-    for (const auto &shortcut : shortcuts)
-        m_registered.insert(shortcut.first, shortcut.second.value("trigger_description").toString());
-    m_status = m_registered.isEmpty() ? tr("The desktop did not activate any shortcuts.")
-                                      : tr("Desktop shortcuts are managed by your desktop.");
+    m_sessionBindings.clear();
+    for (const auto &shortcut : shortcuts) {
+        m_sessionBindings.insert(shortcut.first);
+        const QString trigger = shortcut.second.value("trigger_description").toString();
+        if (!trigger.isEmpty())
+            m_registered.insert(shortcut.first, trigger);
+    }
+    if (hyprlandWayland())
+        m_status = tr("For desktop-wide keys or mouse buttons on Hyprland, copy the binding into your compositor configuration.");
+    else
+        m_status = m_registered.isEmpty() ? tr("The desktop did not activate any shortcuts.")
+                                          : tr("Desktop shortcuts are managed by your desktop.");
     emit changed();
 }
 
 void DesktopShortcuts::onActivation(const QDBusObjectPath &session, const QString &id, qulonglong, const QVariantMap &) {
-    if (session.path() == m_session && m_registered.contains(id))
+    if (session.path() == m_session && m_sessionBindings.contains(id))
         emit activated(id);
 }
 
@@ -185,6 +206,7 @@ void DesktopShortcuts::clearRequest() {
 
 void DesktopShortcuts::close() {
     m_x11.reset();
+    m_sessionBindings.clear();
     if (!m_request.isEmpty())
         QDBusConnection::sessionBus().send(QDBusMessage::createMethodCall(service, m_request, requestInterface, "Close"));
     clearRequest();

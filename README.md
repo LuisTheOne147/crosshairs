@@ -13,8 +13,8 @@ Crosshairs is a native Linux desktop app built with C++ and Qt Quick. It combine
 The x86-64 AppImage bundles Qt and targets Debian 13 or similarly recent Linux distributions. From the directory containing the file:
 
 ```sh
-chmod +x Crosshairs-0.2.0-x86_64.AppImage
-./Crosshairs-0.2.0-x86_64.AppImage
+chmod +x Crosshairs-0.2.1-x86_64.AppImage
+./Crosshairs-0.2.1-x86_64.AppImage
 ```
 
 If FUSE is unavailable, run it with `APPIMAGE_EXTRACT_AND_RUN=1`. Keep the file in a stable location if you enable **Launch at login**. The AppImage does not add a launcher automatically.
@@ -24,7 +24,7 @@ If FUSE is unavailable, run it with `APPIMAGE_EXTRACT_AND_RUN=1`. Keep the file 
 Build the package on the Debian-family release you plan to install it on. Qt, LayerShellQt, and system library versions differ between releases. Do not use the Debian 13 build on an older Ubuntu, Debian, or Mint release.
 
 ```sh
-sudo apt install ./crosshairs_0.2.0_amd64.deb
+sudo apt install ./crosshairs_0.2.1_amd64.deb
 ```
 
 Launch **Crosshairs** from the application menu or run `crosshairs`. Uninstall the package with `sudo apt remove crosshairs`.
@@ -36,7 +36,7 @@ Use a C++17 compiler, CMake, Qt 6.4 or newer with Qt Quick, the Qt Quick Control
 ```sh
 sudo apt install build-essential cmake pkg-config dbus-daemon \
   qt6-base-dev qt6-declarative-dev qt6-wayland-dev libwayland-dev \
-  liblayershellqtinterface-dev libx11-dev libxcb-keysyms1-dev \
+  liblayershellqtinterface-dev libx11-dev libxcb-keysyms1-dev libxkbcommon-dev \
   qt6-svg-plugins qt6-wayland qml6-module-qtquick \
   qml6-module-qtquick-window qml6-module-qtquick-controls \
   qml6-module-qtquick-layouts qml6-module-qtquick-dialogs \
@@ -59,27 +59,33 @@ On Omarchy, open **Super+Space → Crosshairs**. For a local user installation, 
 - **Crosshair Editor** supports up to 64 layers and 14 shapes, including custom polygons. Choose **Add shape**, select a layer on the canvas or in the layer list, and use **Move**, **Scale**, or **Rotate** to manipulate it with the mouse. Drag with the middle button to pan; use the wheel to zoom. The target button resets both. The background menu includes a grid, dark surface, landscape, and a custom HEX color.
 - Use the layer checkboxes to select members for **Group**. Dragging a grouped layer transforms the group; the inspector still edits only the selected layer. The arrow buttons change stacking order, and the copy button duplicates a layer. Custom polygons accept 3–32 `x,y` pairs between `-1` and `1`, such as `0,-1 1,1 -1,1`.
 - Each layer has RGB sliders, a HEX field, a color picker, opacity, an optional two-color linear gradient, and a separate outline. Enter a six-digit HEX code to apply it immediately. Use **+** below the RGB sliders to save a swatch, and press and hold a swatch to remove it.
-- **My Crosshairs** manages saved designs. **Presets** combines them with built-in designs. Search by name or category, filter favorites, and use the `⋯` menu to duplicate, rename, categorize, delete, or export. Setting a new category name creates it. Import and export use JSON; files from older Crosshairs and Crossharis versions still import.
+- **My Crosshairs** manages saved designs. **Presets** combines them with built-in designs, including four editable Fortnite-inspired reticles under **Fortnite Style**. Search by name or category, filter favorites, and use the `⋯` menu to duplicate, rename, categorize, delete, or export. Setting a new category name creates it. Import and export use JSON; files from older Crosshairs and Crossharis versions still import.
 
 ## Keybinds and overlay
 
-Open **Keybinds** and select **Record shortcut** next to a design. Use a function key such as `F2` or a combination such as `Ctrl+Alt+1`. Crosshairs detects duplicate bindings and reserves its own application shortcuts. The active design is highlighted.
+Open **Keybinds** and select **Record shortcut** next to a design. Press a key or click a mouse button inside the recording area. You can use bare letters and navigation keys, function keys, modifiers, or combinations. Both side buttons and the middle button can be assigned. Duplicate bindings and combinations reserved for app commands are rejected.
 
-**Desktop-wide** is opt-in. On a native X11 session, Crosshairs requests passive grabs for only the selected shortcuts. On Wayland, it requests them through the XDG GlobalShortcuts portal. The desktop may require approval, offer a different key, or require compositor configuration. If registration is unavailable or refused, the shortcut still works inside Crosshairs.
+**Desktop-wide** is opt-in. Native X11 supports keys and buttons through passive grabs that replay the original input. Most Wayland desktops use the XDG GlobalShortcuts portal for keyboard shortcuts only. On Hyprland, enable **Desktop-wide**, then choose **Copy Hyprland binding** next to that design and add the resulting `hl.bind(...)` line to a Lua file loaded by your Hyprland configuration. This also supports side buttons. For example, a back-button binding to the Hip Fire preset looks like this:
 
-Toggle the click-through overlay with the toolbar button or **Ctrl+Shift+O**. It follows the active design and responds to registered shortcuts while the app stays open. It supports compositor-managed Wayland layer shell (including Hyprland) and composited X11. Wayland desktops without layer shell cannot display this overlay. Select a monitor and set the scale and offsets in **Settings**. Use overlays only in games and display modes that allow them.
+```lua
+hl.bind("mouse:275", hl.dsp.exec_cmd("crosshairs activate fortnite-hip"), { non_consuming = true })
+```
 
-In **Settings**, choose a language, adjust the overlay, enable launch at login, or turn off automatic saving of the current draft. Explicitly saved presets are kept when settings are reset. The app uses a white interface and local storage.
+Crosshairs must be running to receive this command. If you launch a portable AppImage, use its absolute path in the binding in place of `crosshairs`. Remove or update the compositor binding when you change its shortcut.
+
+Toggle the click-through overlay with the toolbar button or **Ctrl+Shift+O**. By default, closing the window with the overlay enabled hides the editor and leaves the overlay and desktop-wide shortcuts running. Launch Crosshairs again to reopen the same editor. **Ctrl+Q**, **Quit Crosshairs**, or `crosshairs quit` stops both the app and overlay. Wayland desktops without layer shell cannot display the overlay; composited X11 is also supported. Select a monitor and set scale and offsets in **Settings**. Use overlays only in games and display modes that allow them.
+
+In **Settings**, choose the white, dark, or system theme, set an accent color, choose a language, adjust the overlay, or turn off automatic saving of the current draft. Explicitly saved presets are kept when settings are reset. Designs stay local.
 
 ## Testing
 
 `bin/test` runs the offscreen UI and backend tests, including a test GlobalShortcuts portal. Run the real Hyprland overlay check separately:
 
 ```sh
-QT_QPA_PLATFORM=wayland ./build/crosshairs_tests overlayUsesCompositorLayer
+QT_QPA_PLATFORM=wayland ./build/crosshairs_tests overlayUsesCompositorLayer windowCanHideWithoutStoppingOverlay
 ```
 
-On composited X11, the following verifies the overlay window flags and a real registered hotkey. Install the XCB XTest development library before building the tests.
+On composited X11, the following verifies the overlay window flags and real registered keyboard and side-button bindings. Install the XCB XTest development library before building the tests.
 
 ```sh
 QT_QPA_PLATFORM=xcb ./build/crosshairs_tests x11GlobalSwitch x11OverlayUsesTransparentTopmostWindow

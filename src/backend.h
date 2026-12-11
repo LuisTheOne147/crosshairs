@@ -19,6 +19,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList recentPresets READ recentPresets NOTIFY recentChanged)
     Q_PROPERTY(QVariantList keybinds READ keybinds NOTIFY keybindsChanged)
     Q_PROPERTY(QString shortcutStatus READ shortcutStatus NOTIFY keybindsChanged)
+    Q_PROPERTY(bool hyprland READ hyprland CONSTANT)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QString activeName READ activeName NOTIFY selectionChanged)
     Q_PROPERTY(QString activeId READ activeId NOTIFY selectionChanged)
@@ -39,6 +40,7 @@ public:
     QVariantList recentPresets() const;
     QVariantList keybinds() const;
     QString shortcutStatus() const { return m_shortcuts.status(); }
+    bool hyprland() const { return qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE"); }
     QVariantMap settings() const;
     QString activeName() const;
     QString activeId() const { return activeName().isEmpty() ? QString() : m_selected; }
@@ -78,7 +80,11 @@ public:
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
     Q_INVOKABLE void saveColor(const QString &color);
     Q_INVOKABLE void removeColor(const QString &color);
-    Q_INVOKABLE bool recordKeybind(const QString &id, int key, int modifiers, bool desktop);
+    Q_INVOKABLE bool recordKeybind(const QString &id, int key, int modifiers, bool desktop, int scan = 0);
+    Q_INVOKABLE bool recordMousebind(const QString &id, int button, int modifiers, bool desktop);
+    Q_INVOKABLE void observeInput(QObject *window);
+    Q_INVOKABLE void copyHyprlandBind(const QString &id);
+    void activateDesktopBinding(const QString &id);
     Q_INVOKABLE void removeKeybind(const QString &id);
     Q_INVOKABLE void registerDesktopShortcuts();
     Q_INVOKABLE void setAutostart(bool enabled);
@@ -116,6 +122,9 @@ private:
     void report(const QString &message, bool error = false);
     bool writeAutostart(bool enabled);
     void applySettings(const QVariantMap &settings);
+    bool setKeybind(const QString &id, const QVariantMap &input);
+    bool triggerLocalBinding(int key, int button, int modifiers, int scan);
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
     QString m_dataDir;
     QString m_autostartPath;
@@ -136,6 +145,7 @@ private:
     bool m_dirty = false;
     bool m_gestureActive = false;
     bool m_gestureChanged = false;
+    int m_modifierCandidate = 0;
     bool m_unreadable = false;
     Overlay m_overlay;
     DesktopShortcuts m_shortcuts;

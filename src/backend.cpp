@@ -1,6 +1,8 @@
 #include "backend.h"
+#include "layerdesign.h"
 #include "preset.h"
 #include "portalfilepicker.h"
+#include "shortcutinput.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -8,7 +10,6 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QKeySequence>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUuid>
@@ -18,7 +19,8 @@ namespace {
 const QVariantMap defaultSettings = {
     {"language", "system"}, {"screen", ""},
     {"scale", 100}, {"offsetX", 0}, {"offsetY", 0}, {"autoUpdates", false}, {"autoSave", true},
-    {"colors", QStringList{"#171717", "#6c9eff", "#ffffff"}}, {"keybinds", QVariantMap()}
+    {"colors", QStringList{"#171717", "#6c9eff", "#ffffff"}}, {"keybinds", QVariantMap()},
+    {"theme", "light"}, {"accentColor", ""}, {"keepOverlay", true}
 };
 constexpr qsizetype maxStateBytes = 64 * 1024 * 1024;
 const QRegularExpression hexColor("^#[0-9a-f]{6}$");
@@ -29,8 +31,26 @@ QVariantMap makePreset(const QString &id, const QString &name, const QVariantMap
             {"builtin", builtin}, {"imported", imported}};
 }
 
+QVariantMap fortnitePreset(const QString &id, const QString &name, const QVariantMap &shape,
+                           bool centerDot = true) {
+    QVariantList layers{LayerDesign::normalize(shape)};
+    if (centerDot)
+        layers.append(LayerDesign::normalize({{"shape", 3}, {"width", 2}, {"height", 2},
+                                               {"color", "#ffffff"}, {"outlineColor", "#222222"}}));
+    auto preset = makePreset(id, name, {{"layers", layers}}, true);
+    preset["category"] = "Fortnite Style";
+    return preset;
+}
+
 QVariantMap normalizeSettings(const QVariantMap &input) {
     QVariantMap result = defaultSettings;
+    const QString theme = input.value("theme").toString();
+    if (QStringList{"light", "dark", "system"}.contains(theme))
+        result["theme"] = theme;
+    const QString accent = input.value("accentColor").toString().toLower();
+    if (hexColor.match(accent).hasMatch())
+        result["accentColor"] = accent;
+    result["keepOverlay"] = input.value("keepOverlay", true).toBool();
     const auto language = input.value("language").toString();
     if (QStringList{"system", "en", "de", "da"}.contains(language))
         result["language"] = language;
@@ -53,12 +73,11 @@ QVariantMap normalizeSettings(const QVariantMap &input) {
     QSet<QString> sequences;
     const auto entries = input.value("keybinds").toMap();
     for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
-        auto binding = it.value().toMap();
-        QString sequence = binding.value("sequence").toString();
-        if (sequence.size() <= 45 && QKeySequence::fromString(sequence, QKeySequence::PortableText).count() == 1
-            && !sequences.contains(sequence)) {
+        const auto binding = ShortcutInput::normalize(it.value().toMap());
+        const QString identity = ShortcutInput::identity(binding);
+        if (!binding.isEmpty() && !sequences.contains(identity)) {
             bindings.insert(it.key(), binding);
-            sequences.insert(sequence);
+            sequences.insert(identity);
         }
     }
     result["keybinds"] = bindings;
@@ -92,7 +111,19 @@ Backend::Backend(const QString &dataDir, FilePicker *picker, QObject *parent)
         makePreset("arcade", "Arcade Amber", {{"shape", 1}, {"size", 12}, {"gap", 4}, {"color", "#ffc467"}}, true),
         makePreset("arrow", "Ice Arrow", {{"shape", 4}, {"size", 12}, {"gap", 4}, {"color", "#70dfff"}, {"centerDot", false}}, true),
         makePreset("pulse", "Pulse Frame", {{"shape", 5}, {"size", 8}, {"gap", 3}, {"rotation", 45},
-                                           {"color", "#ff8fb7"}, {"dynamic", true}}, true)
+                                           {"color", "#ff8fb7"}, {"dynamic", true}}, true),
+        fortnitePreset("fortnite-hip", "Fortnite Style — Hip Fire",
+                       {{"shape", 0}, {"width", 34}, {"height", 34}, {"length", 6}, {"gap", 11},
+                        {"thickness", 1.5}, {"color", "#ffffff"}, {"outlineColor", "#222222"}}),
+        fortnitePreset("fortnite-shotgun", "Fortnite Style — Shotgun",
+                       {{"shape", 2}, {"width", 34}, {"height", 34}, {"thickness", 1.5},
+                        {"color", "#ffffff"}, {"outlineColor", "#222222"}}),
+        fortnitePreset("fortnite-ads", "Fortnite Style — ADS",
+                       {{"shape", 0}, {"width", 13}, {"height", 13}, {"length", 4}, {"gap", 2.5},
+                        {"thickness", 1}, {"color", "#ffffff"}, {"outlineColor", "#222222"}}),
+        fortnitePreset("fortnite-scope", "Fortnite Style — Scope",
+                       {{"shape", 0}, {"width", 82}, {"height", 82}, {"length", 39}, {"gap", 2},
+                        {"thickness", 1}, {"color", "#171717"}, {"outlineColor", "#ffffff"}}, false)
     };
     m_selected = "vector";
     load();
@@ -108,11 +139,7 @@ Backend::Backend(const QString &dataDir, FilePicker *picker, QObject *parent)
     connect(&m_overlay, &Overlay::changed, this, &Backend::overlayChanged);
     connect(&m_overlay, &Overlay::screensChanged, this, &Backend::screensChanged);
     connect(&m_overlay, &Overlay::failed, this, [this](const QString &message) { report(message, true); });
-    connect(&m_shortcuts, &DesktopShortcuts::activated, this, [this](const QString &id) {
-        if (preset(id).isEmpty())
-            return;
-        applyPreset(id);
-    });
+    connect(&m_shortcuts, &DesktopShortcuts::activated, this, &Backend::activateDesktopBinding);
     connect(&m_shortcuts, &DesktopShortcuts::changed, this, &Backend::keybindsChanged);
     if (dataDir.isEmpty())
         QTimer::singleShot(0, this, &Backend::registerDesktopShortcuts);

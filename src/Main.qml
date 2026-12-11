@@ -13,14 +13,17 @@ ApplicationWindow {
     visible: true
     title: "Crosshairs"
     color: paletteUi.base
-    Material.theme: Material.Light
+    Material.theme: paletteUi.dark ? Material.Dark : Material.Light
     Material.accent: paletteUi.accent
     Material.background: paletteUi.base
     Material.foreground: paletteUi.text
 
     property int page: 0
     property bool quitWithoutSaving: false
+    property bool quitRequested: false
     readonly property TextInput editingField: activeFocusItem as TextInput
+    readonly property bool localInputEnabled: !editingField && !bindCapture.active && !nameDialog.opened
+        && !help.opened && !resetDialog.opened && !deleteDialog.opened && !quitDialog.opened
     readonly property var pageTitles: [qsTr("Home"), qsTr("Crosshair Editor"), qsTr("My Crosshairs"),
                                        qsTr("Keybinds"), qsTr("Presets"), qsTr("Settings")]
     readonly property var descriptions: [
@@ -34,54 +37,66 @@ ApplicationWindow {
 
     QtObject {
         id: paletteUi
-        readonly property color base: "#FFFFFF"
-        readonly property color panel: "#FFFFFF"
-        readonly property color sidebar: "#F5F5F7"
-        readonly property color text: "#171717"
-        readonly property color muted: "#575b65"
-        readonly property color accent: "#6C9EFF"
-        readonly property color ink: "#FFFFFF"
-        readonly property color tint: "#E8F0FF"
-        readonly property color line: "#E5E5E7"
-        readonly property color hover: "#F0F4FB"
-        readonly property int radius: 11
+        readonly property bool system: backend.settings.theme === "system"
+        readonly property bool dark: system ? !theme.light : backend.settings.theme === "dark"
+        readonly property color base: system ? theme.background : dark ? "#101015" : "#FFFFFF"
+        readonly property color panel: system && theme.colors.lighter_background ? theme.colors.lighter_background
+                                       : dark ? "#181820" : "#FFFFFF"
+        readonly property color sidebar: system ? Qt.tint(base, dark ? "#0affffff" : "#07000000")
+                                        : dark ? "#13131a" : "#F5F5F7"
+        readonly property color text: system ? theme.foreground : dark ? "#f4f1ff" : "#171717"
+        readonly property color muted: system ? Qt.tint(text, Qt.rgba(base.r, base.g, base.b, 0.26))
+                                       : dark ? "#b9b6c4" : "#575b65"
+        readonly property color accent: backend.settings.accentColor
+            || (system ? theme.accent : dark ? "#b39aff" : "#6C9EFF")
+        readonly property color primary: dark ? accent : text
+        readonly property color ink: dark && (0.2126 * primary.r + 0.7152 * primary.g + 0.0722 * primary.b > 0.52)
+                                     ? "#171717" : "#FFFFFF"
+        readonly property color tint: Qt.tint(panel, Qt.rgba(accent.r, accent.g, accent.b, 0.16))
+        readonly property color line: dark || system
+            ? Qt.tint(panel, Qt.rgba(text.r, text.g, text.b, 0.15)) : "#E5E5E7"
+        readonly property color hover: dark || system
+            ? Qt.tint(panel, Qt.rgba(text.r, text.g, text.b, 0.07)) : "#F0F4FB"
+        readonly property int radius: system ? theme.radius : 11
     }
 
+    Component.onCompleted: backend.observeInput(win)
     onClosing: close => {
         if (!quitWithoutSaving && !backend.finish()) {
             close.accepted = false
+            if (!win.visible)
+                win.show()
             quitDialog.open()
+        } else if (!quitRequested && backend.overlayActive && backend.settings.keepOverlay) {
+            close.accepted = false
+            win.hide()
         } else if (backend.overlayActive) {
             backend.toggleOverlay()
         }
     }
-
-    Shortcut { sequence: "Ctrl+1"; onActivated: win.page = 0 }
-    Shortcut { sequence: "Ctrl+2"; onActivated: win.page = 1 }
-    Shortcut { sequence: "Ctrl+3"; onActivated: win.page = 2 }
-    Shortcut { sequence: "Ctrl+4"; onActivated: win.page = 3 }
-    Shortcut { sequence: "Ctrl+5"; onActivated: win.page = 4 }
-    Shortcut { sequence: "Ctrl+6"; onActivated: win.page = 5 }
-    Shortcut { sequence: "Ctrl+O"; onActivated: backend.chooseImport() }
-    Shortcut { sequence: "Ctrl+S"; onActivated: win.saveAs() }
-    Shortcut { sequence: "Ctrl+Shift+O"; onActivated: backend.toggleOverlay() }
-    Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
-    Shortcut { sequence: "Ctrl+W"; onActivated: win.close() }
-    Shortcut { sequence: "Ctrl+Z"; enabled: win.page === 1 && !win.editingField; onActivated: backend.undo() }
-    Shortcut { sequence: "Ctrl+Shift+Z"; enabled: win.page === 1 && !win.editingField; onActivated: backend.redo() }
-    Shortcut { sequence: "Ctrl+?"; onActivated: help.open() }
-    Shortcut { sequence: "F1"; enabled: !backend.keybinds.some(bind => bind.sequence === "F1"); onActivated: help.open() }
-
-    Instantiator {
-        model: backend.keybinds
-        delegate: Shortcut {
-            required property var modelData
-            sequence: modelData.sequence
-            enabled: !modelData.desktopActive && !win.editingField && !bindCapture.active
-            autoRepeat: false
-            onActivated: backend.applyPreset(modelData.id)
-        }
+    function requestQuit() {
+        quitRequested = true
+        if (!win.visible)
+            win.show()
+        win.close()
     }
+
+    component AppShortcut: Shortcut { enabled: !bindCapture.active }
+    AppShortcut { sequence: "Ctrl+1"; onActivated: win.page = 0 }
+    AppShortcut { sequence: "Ctrl+2"; onActivated: win.page = 1 }
+    AppShortcut { sequence: "Ctrl+3"; onActivated: win.page = 2 }
+    AppShortcut { sequence: "Ctrl+4"; onActivated: win.page = 3 }
+    AppShortcut { sequence: "Ctrl+5"; onActivated: win.page = 4 }
+    AppShortcut { sequence: "Ctrl+6"; onActivated: win.page = 5 }
+    AppShortcut { sequence: "Ctrl+O"; onActivated: backend.chooseImport() }
+    AppShortcut { sequence: "Ctrl+S"; onActivated: win.saveAs() }
+    AppShortcut { sequence: "Ctrl+Shift+O"; onActivated: backend.toggleOverlay() }
+    AppShortcut { sequence: "Ctrl+Q"; onActivated: win.requestQuit() }
+    AppShortcut { sequence: "Ctrl+W"; onActivated: win.close() }
+    Shortcut { sequence: "Ctrl+Z"; enabled: !bindCapture.active && win.page === 1 && !win.editingField; onActivated: backend.undo() }
+    Shortcut { sequence: "Ctrl+Shift+Z"; enabled: !bindCapture.active && win.page === 1 && !win.editingField; onActivated: backend.redo() }
+    AppShortcut { sequence: "Ctrl+?"; onActivated: help.open() }
+    Shortcut { sequence: "F1"; enabled: !bindCapture.active && !backend.keybinds.some(bind => bind.sequence === "F1"); onActivated: help.open() }
 
     function saveAs() { editName("", "", false) }
     function editName(id, name, category) {
@@ -182,7 +197,7 @@ ApplicationWindow {
                         spacing: 3
                         Caption {
                             text: "C R O S S H A I R S    /    0" + (win.page + 1)
-                            color: "#446bb4"
+                            color: paletteUi.dark ? paletteUi.accent : "#446bb4"
                             font.pixelSize: 10
                             font.weight: Font.Bold
                         }
@@ -226,7 +241,7 @@ ApplicationWindow {
                         onCategorize: (id, category) => win.editName(id, category, true)
                         onRemove: (id, name) => win.removePreset(id, name)
                     }
-                    SettingsPage { onReset: resetDialog.open(); onKeybinds: win.page = 3 }
+                    SettingsPage { onReset: resetDialog.open(); onKeybinds: win.page = 3; onQuit: win.requestQuit() }
                 }
 
                 RowLayout {
@@ -234,7 +249,8 @@ ApplicationWindow {
                     visible: backend.notice !== ""
                     Caption {
                         Layout.fillWidth: true
-                        color: backend.noticeError ? "#a13330" : "#345fa4"
+                        color: backend.noticeError ? (paletteUi.dark ? "#ffaaa5" : "#a13330")
+                                                   : (paletteUi.dark ? paletteUi.accent : "#345fa4")
                         wrapMode: Text.Wrap
                         text: backend.notice
                     }
@@ -302,8 +318,9 @@ ApplicationWindow {
         contentItem: Caption { wrapMode: Text.Wrap; text: qsTr("The current crosshair has unsaved changes.") }
         onAccepted: {
             win.quitWithoutSaving = true
-            win.close()
+            win.requestQuit()
         }
+        onRejected: win.quitRequested = false
     }
     AppDialog {
         id: help

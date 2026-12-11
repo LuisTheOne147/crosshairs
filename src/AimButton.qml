@@ -29,7 +29,7 @@ Button {
         radius: paletteUi.radius
         border.color: control.activeFocus ? paletteUi.accent
                       : control.navigation && !control.selected ? "transparent" : paletteUi.line
-        color: control.primary ? (control.hovered ? "#363636" : paletteUi.text)
+        color: control.primary ? (control.hovered ? Qt.lighter(paletteUi.primary, 1.18) : paletteUi.primary)
                : control.selected || control.down ? paletteUi.tint
                : control.hovered ? paletteUi.hover
                : control.navigation ? "transparent" : paletteUi.panel

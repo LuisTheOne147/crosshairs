@@ -1,15 +1,20 @@
 #include "x11shortcuts.h"
+#include "shortcutinput.h"
 
 #ifdef CROSSHAIRS_X11
 #include <QHash>
-#include <QKeySequence>
 #include <QSocketNotifier>
 #include <X11/keysym.h>
 #include <xcb/xcb_keysyms.h>
 #include <cstdlib>
+#ifdef CROSSHAIRS_XKB
+#include <xkbcommon/xkbcommon.h>
+#endif
 
 namespace {
-quint32 signature(xcb_keycode_t key, quint16 modifiers) { return (quint32(key) << 16) | modifiers; }
+quint32 signature(int code, quint16 modifiers, bool mouse) {
+    return (mouse ? (1U << 31) : 0U) | (quint32(code) << 16) | modifiers;
+}
 }
 
 struct X11Shortcuts::Connection {
@@ -94,20 +99,32 @@ QVariantMap X11Shortcuts::bind(const QVariantList &bindings) {
     for (const auto &entry : bindings) {
         const auto binding = entry.toMap();
         const QString sequence = binding.value("sequence").toString();
-        const auto combination = QKeySequence::fromString(sequence, QKeySequence::PortableText)[0];
-        const int qtKey = combination.key();
-        xcb_keysym_t symbol = qtKey;
-        if (qtKey >= Qt::Key_F1 && qtKey <= Qt::Key_F35)
-            symbol = XK_F1 + qtKey - Qt::Key_F1;
-        else if (qtKey >= Qt::Key_A && qtKey <= Qt::Key_Z)
-            symbol = XK_a + qtKey - Qt::Key_A;
-        auto *keycodes = xcb_key_symbols_get_keycode(m_x11->symbols, symbol);
-        const xcb_keycode_t key = keycodes ? keycodes[0] : 0;
-        free(keycodes);
+        const int qtKey = binding.value("key").toInt();
+        const int button = ShortcutInput::x11Button(binding.value("button").toInt());
+        const bool mouse = button != 0;
+        const auto qtModifiers = ShortcutInput::modifiers(binding.value("modifiers").toInt());
+        int key = button;
+        if (!mouse) {
+            xcb_keysym_t symbol;
+#ifdef CROSSHAIRS_XKB
+            const auto name = ShortcutInput::xkbName(qtKey, qtModifiers.toInt()).toUtf8();
+            symbol = xkb_keysym_from_name(name.constData(), XKB_KEYSYM_NO_FLAGS);
+#else
+            symbol = qtKey;
+            if (qtKey >= Qt::Key_F1 && qtKey <= Qt::Key_F35)
+                symbol = XK_F1 + qtKey - Qt::Key_F1;
+            else if (qtKey >= Qt::Key_A && qtKey <= Qt::Key_Z)
+                symbol = XK_a + qtKey - Qt::Key_A;
+#endif
+            auto *keycodes = xcb_key_symbols_get_keycode(m_x11->symbols, symbol);
+            key = keycodes ? keycodes[0] : 0;
+            free(keycodes);
+            if (!key)
+                key = qBound(0, binding.value("scan").toInt(), 255);
+        }
         if (!key)
             continue;
         quint16 modifiers = 0;
-        const auto qtModifiers = combination.keyboardModifiers();
         if (qtModifiers.testFlag(Qt::ShiftModifier)) modifiers |= XCB_MOD_MASK_SHIFT;
         if (qtModifiers.testFlag(Qt::ControlModifier)) modifiers |= XCB_MOD_MASK_CONTROL;
         if (qtModifiers.testFlag(Qt::AltModifier)) {
@@ -120,7 +137,7 @@ QVariantMap X11Shortcuts::bind(const QVariantList &bindings) {
                 continue;
             modifiers |= superMask;
         }
-        const auto code = signature(key, modifiers);
+        const auto code = signature(key, modifiers, mouse);
         if (m_x11->grabs.contains(code))
             continue;
         QList<quint16> grabbed;
@@ -128,11 +145,18 @@ QVariantMap X11Shortcuts::bind(const QVariantList &bindings) {
         quint16 subset = lockMask;
         do {
             const auto mask = modifiers | subset;
-            const auto cookie = xcb_grab_key_checked(display, false, root, mask, key, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
+            const auto cookie = mouse
+                ? xcb_grab_button_checked(display, false, root, XCB_EVENT_MASK_BUTTON_PRESS,
+                                          XCB_GRAB_MODE_SYNC, XCB_GRAB_MODE_ASYNC, XCB_NONE, XCB_NONE, key, mask)
+                : xcb_grab_key_checked(display, false, root, mask, key, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_SYNC);
             if (auto *error = xcb_request_check(display, cookie)) {
                 free(error);
-                for (const quint16 prior : grabbed)
-                    xcb_ungrab_key(display, key, root, prior);
+                for (const quint16 prior : grabbed) {
+                    if (mouse)
+                        xcb_ungrab_button(display, key, root, prior);
+                    else
+                        xcb_ungrab_key(display, key, root, prior);
+                }
                 grabbed.clear();
                 break;
             }
@@ -151,13 +175,18 @@ QVariantMap X11Shortcuts::bind(const QVariantList &bindings) {
     m_x11->notifier = std::make_unique<QSocketNotifier>(xcb_get_file_descriptor(display), QSocketNotifier::Read);
     connect(m_x11->notifier.get(), &QSocketNotifier::activated, this, [this] {
         while (auto *event = xcb_poll_for_event(m_x11->display)) {
-            if ((event->response_type & 0x7f) == XCB_KEY_PRESS) {
-                const auto *key = reinterpret_cast<const xcb_key_press_event_t *>(event);
-                const auto code = signature(key->detail, (key->state & 0xff) & ~m_x11->lockMask);
+            const int kind = event->response_type & 0x7f;
+            if (kind == XCB_KEY_PRESS || kind == XCB_BUTTON_PRESS) {
+                const bool mouse = kind == XCB_BUTTON_PRESS;
+                const auto *input = reinterpret_cast<const xcb_key_press_event_t *>(event);
+                const auto code = signature(input->detail, (input->state & 0xff) & ~m_x11->lockMask, mouse);
                 const auto id = m_x11->grabs.value(code);
                 const auto prior = m_x11->lastActivation.value(code);
-                m_x11->lastActivation.insert(code, key->time);
-                if (!id.isEmpty() && (!prior || key->time - prior > 100))
+                m_x11->lastActivation.insert(code, input->time);
+                // Replay the original event so it remains usable in the focused app.
+                xcb_allow_events(m_x11->display, mouse ? XCB_ALLOW_REPLAY_POINTER : XCB_ALLOW_REPLAY_KEYBOARD, input->time);
+                xcb_flush(m_x11->display);
+                if (!id.isEmpty() && (mouse || !prior || input->time - prior > 100))
                     emit activated(id);
             }
             free(event);

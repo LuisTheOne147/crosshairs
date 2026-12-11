@@ -1,11 +1,14 @@
 // Crosshairs — Wayland crosshair editor and overlay.
 
 #include <QCommandLineParser>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
 #include <QJsonDocument>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QLockFile>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -21,10 +24,22 @@
 #include "theme.h"
 #include "translator.h"
 
+namespace {
+bool sendCommand(const QString &endpoint, const QByteArray &command) {
+    QLocalSocket socket;
+    socket.connectToServer(endpoint);
+    if (!socket.waitForConnected(700))
+        return false;
+    return socket.write(command + '\n') == command.size() + 1
+        && (socket.bytesToWrite() == 0 || socket.waitForBytesWritten(700));
+}
+}
+
 int main(int argc, char *argv[]) {
     if (argc > 1 && (QByteArray(argv[1]) == "check" || QByteArray(argv[1]) == "--help"
                      || QByteArray(argv[1]) == "--version" || QByteArray(argv[1]) == "-h"
-                     || QByteArray(argv[1]) == "-v"))
+                     || QByteArray(argv[1]) == "-v" || QByteArray(argv[1]) == "quit"
+                     || QByteArray(argv[1]) == "activate"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     app.setApplicationName("crosshairs");
@@ -41,6 +56,8 @@ int main(int argc, char *argv[]) {
     parser.addVersionOption();
     parser.addOption({"json", "Write the validated preset as JSON."});
     parser.addPositionalArgument("check", "Validate a Crosshairs preset.", "check <file>");
+    parser.addPositionalArgument("quit", "Quit the existing Crosshairs session.");
+    parser.addPositionalArgument("activate", "Apply an enabled desktop binding to the existing session.", "activate <preset-id>");
     parser.process(app);
     auto arguments = parser.positionalArguments();
     if (arguments.value(0) == "check" && arguments.size() == 2) {
@@ -55,7 +72,9 @@ int main(int argc, char *argv[]) {
                                     entry.value("profile").toMap())).toJson(QJsonDocument::Compact) << Qt::endl;
         return 0;
     }
-    if ((!arguments.isEmpty() && arguments != QStringList{"open"}) || parser.isSet("json"))
+    const bool quit = arguments == QStringList{"quit"};
+    const bool activate = arguments.value(0) == "activate" && arguments.size() == 2 && arguments[1].size() <= 48;
+    if ((!arguments.isEmpty() && arguments != QStringList{"open"} && !quit && !activate) || parser.isSet("json"))
         parser.showHelp(1);
 
     QQuickStyle::setStyle("Material");
@@ -74,8 +93,17 @@ int main(int argc, char *argv[]) {
             return 1;
     }
     std::unique_ptr<QLockFile> lock;
+    QLocalServer commands;
     if (!look) {
         const QString dataDir = Backend::defaultDataDirectory();
+        const QString endpoint = "crosshairs-" + QString::fromLatin1(
+            QCryptographicHash::hash(dataDir.toUtf8(), QCryptographicHash::Sha256).toHex().left(24));
+        if (quit || activate) {
+            if (sendCommand(endpoint, quit ? QByteArray("quit") : "activate " + arguments[1].toUtf8()))
+                return 0;
+            QTextStream(stderr) << "No running Crosshairs session could be reached." << Qt::endl;
+            return 1;
+        }
         if (!QDir().mkpath(dataDir)) {
             QTextStream(stderr) << "Cannot create " << dataDir << Qt::endl;
             return 1;
@@ -83,11 +111,21 @@ int main(int argc, char *argv[]) {
         lock = std::make_unique<QLockFile>(dataDir + "/session.lock");
         lock->setStaleLockTime(0);
         if (!lock->tryLock()) {
+            if (sendCommand(endpoint, "open"))
+                return 0;
             QTextStream(stderr) << "Crosshairs is already running or cannot lock its data directory." << Qt::endl;
+            return 1;
+        }
+        commands.setSocketOptions(QLocalServer::UserAccessOption);
+        QLocalServer::removeServer(endpoint);
+        if (!commands.listen(endpoint)) {
+            QTextStream(stderr) << "Cannot open the Crosshairs session socket: " << commands.errorString() << Qt::endl;
             return 1;
         }
     }
     Backend backend(look ? lookData->path() : QString());
+    if (look && qEnvironmentVariableIsSet("CROSSHAIRS_LOOK_THEME"))
+        backend.setSetting("theme", qEnvironmentVariable("CROSSHAIRS_LOOK_THEME"));
     const auto refreshLanguage = [&] { translator.setLanguageOverride(backend.settings().value("language").toString()); };
     refreshLanguage();
     QObject::connect(&backend, &Backend::settingsChanged, &translator, refreshLanguage);
@@ -100,6 +138,33 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    auto *mainWindow = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+    QObject::connect(&commands, &QLocalServer::newConnection, &app, [&] {
+        while (auto *socket = commands.nextPendingConnection()) {
+            socket->setReadBufferSize(80);
+            QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            const auto receive = [&, socket] {
+                if (!socket->canReadLine()) {
+                    if (socket->bytesAvailable() >= 80)
+                        socket->disconnectFromServer();
+                    return;
+                }
+                const auto message = socket->readLine().trimmed();
+                if (message == "open" && mainWindow) {
+                    mainWindow->show();
+                    mainWindow->raise();
+                    mainWindow->requestActivate();
+                } else if (message == "quit" && mainWindow) {
+                    QMetaObject::invokeMethod(mainWindow, "requestQuit");
+                } else if (message.startsWith("activate ")) {
+                    backend.activateDesktopBinding(QString::fromUtf8(message.mid(9)));
+                }
+                socket->disconnectFromServer();
+            };
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, receive);
+            receive();
+        }
+    });
     if (!look && backend.settings().value("autoUpdates").toBool())
         QTimer::singleShot(0, &backend, &Backend::checkUpdates);
 
@@ -115,7 +180,7 @@ int main(int argc, char *argv[]) {
         for (int i = 0; i < keys.size(); ++i) {
             QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
                 for (QObject *shortcut : engine.rootObjects().constFirst()->findChildren<QObject *>()) {
-                    if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
+                    if (shortcut->inherits("QQuickShortcut")
                         && shortcut->property("enabled").toBool()
                         && QKeySequence(shortcut->property("sequence").toString()) == key) {
                         QMetaObject::invokeMethod(shortcut, "activated");

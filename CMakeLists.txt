@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(crosshairs VERSION 0.2.0 LANGUAGES CXX)
+project(crosshairs VERSION 0.2.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,7 @@ find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
   pkg_check_modules(X11_SHORTCUTS QUIET IMPORTED_TARGET xcb xcb-keysyms)
   pkg_check_modules(X11_TEST QUIET IMPORTED_TARGET xcb-xtest)
+  pkg_check_modules(XKB QUIET IMPORTED_TARGET xkbcommon)
 endif()
 
 # Everything but main.cpp, shared by the app and the tests, so each source
@@ -37,6 +38,10 @@ if(X11_SHORTCUTS_FOUND)
   target_link_libraries(crosshairs_core PUBLIC PkgConfig::X11_SHORTCUTS)
   target_compile_definitions(crosshairs_core PUBLIC CROSSHAIRS_X11)
 endif()
+if(XKB_FOUND)
+  target_link_libraries(crosshairs_core PUBLIC PkgConfig::XKB)
+  target_compile_definitions(crosshairs_core PRIVATE CROSSHAIRS_XKB)
+endif()
 target_compile_options(crosshairs_core PUBLIC -Wall -Wextra)
 qt_add_qml_module(crosshairs_core
   URI Crosshairs VERSION 1.0 CLASS_NAME CrosshairsPlugin
@@ -52,6 +57,7 @@ enable_testing()
 find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
 add_executable(crosshairs_tests tests/crosshairs_tests.cpp src/resources.qrc)
 target_link_libraries(crosshairs_tests PRIVATE crosshairs_core crosshairs_coreplugin Qt6::Test)
+add_dependencies(crosshairs_tests crosshairs)
 if(X11_SHORTCUTS_FOUND AND X11_TEST_FOUND)
   target_link_libraries(crosshairs_tests PRIVATE PkgConfig::X11_TEST)
   target_compile_definitions(crosshairs_tests PRIVATE CROSSHAIRS_TEST_X11)

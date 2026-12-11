@@ -6,6 +6,7 @@ ScrollView {
     id: settings
     signal reset()
     signal keybinds()
+    signal quit()
     contentWidth: availableWidth
     clip: true
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -26,7 +27,30 @@ ScrollView {
                     Accessible.name: qsTr("Language")
                 }
             }
-            Caption { text: qsTr("Theme: White") }
+            RowLayout {
+                Layout.fillWidth: true
+                Caption { text: qsTr("Theme"); Layout.fillWidth: true }
+                ComboBox {
+                    readonly property var codes: ["light", "dark", "system"]
+                    Layout.preferredWidth: 180
+                    model: [qsTr("White"), qsTr("Dark"), qsTr("System")]
+                    currentIndex: codes.indexOf(backend.settings.theme)
+                    onActivated: index => backend.setSetting("theme", codes[index])
+                    Accessible.name: qsTr("Theme")
+                }
+            }
+            ColorEditor {
+                Layout.preferredWidth: 300
+                Layout.maximumWidth: parent.width
+                label: qsTr("App accent color")
+                value: paletteUi.accent
+                onEdited: hex => backend.setSetting("accentColor", hex)
+            }
+            AimButton {
+                text: qsTr("Use theme accent")
+                enabled: backend.settings.accentColor !== ""
+                onClicked: backend.setSetting("accentColor", "")
+            }
         }
         SettingCard {
             Heading { text: qsTr("Overlay") }
@@ -66,6 +90,16 @@ ScrollView {
                 }
             }
             AimButton { text: qsTr("Center overlay"); onClicked: backend.centerOverlay() }
+            Switch {
+                text: qsTr("Keep overlay on when the window closes")
+                checked: backend.settings.keepOverlay
+                onToggled: backend.setSetting("keepOverlay", checked)
+            }
+            Caption {
+                text: qsTr("Reopen Crosshairs from the launcher. Ctrl+Q quits the app and overlay.")
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+            }
         }
         SettingCard {
             Heading { text: qsTr("Application") }
@@ -96,6 +130,7 @@ ScrollView {
             }
             AimButton { text: qsTr("Manage keybinds"); onClicked: settings.keybinds() }
             AimButton { text: qsTr("Reset settings"); onClicked: settings.reset() }
+            AimButton { text: qsTr("Quit Crosshairs"); onClicked: settings.quit() }
         }
     }
 

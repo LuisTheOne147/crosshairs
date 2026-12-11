@@ -25,6 +25,7 @@
 #include "filepicker.h"
 #include "layerdesign.h"
 #include "preset.h"
+#include "shortcutinput.h"
 
 #ifdef CROSSHAIRS_TEST_X11
 #include <X11/keysym.h>
@@ -50,6 +51,7 @@ class TestShortcutPortal : public QDBusVirtualObject {
 public:
     QString bindingId;
     QString trigger;
+    QString triggerDescription = "Ctrl+Alt+G";
     const QString session = "/org/freedesktop/portal/desktop/session/test/crosshairs";
 
     QString introspect(const QString &) const override { return {}; }
@@ -72,7 +74,7 @@ public:
                 return false;
             bindingId = request.first().first;
             trigger = request.first().second.value("preferred_trigger").toString();
-            const PortalBindings response{{bindingId, {{"trigger_description", "Ctrl+Alt+G"}}}};
+            const PortalBindings response{{bindingId, {{"trigger_description", triggerDescription}}}};
             results["shortcuts"] = QVariant::fromValue(response);
         } else {
             return false;
@@ -278,7 +280,7 @@ private slots:
         QCOMPARE(backend.activeName(), "Practice 2");
         backend.deletePreset(id);
         QVERIFY(backend.editingId().isEmpty());
-        QCOMPARE(backend.presets().size(), 6);
+        QCOMPARE(backend.presets().size(), 10);
     }
 
     void renamedAppKeepsExistingStateAndAutostart() {
@@ -385,7 +387,10 @@ private slots:
             QVERIFY(backend.recordKeybind(id, Qt::Key_F2, Qt::NoModifier, false));
             QVERIFY(!backend.recordKeybind("vector", Qt::Key_F2, Qt::NoModifier, false));
             QVERIFY(!backend.recordKeybind("vector", Qt::Key_1, Qt::ControlModifier, false));
-            QVERIFY(!backend.recordKeybind("vector", Qt::Key_K, Qt::NoModifier, false));
+            QVERIFY(backend.recordKeybind("vector", Qt::Key_K, Qt::NoModifier, false));
+            backend.removeKeybind("vector");
+            backend.setSetting("theme", "dark");
+            backend.setSetting("accentColor", "#005577");
             backend.toggleFavorite(id);
             backend.applyPreset("vector");
             backend.applyPreset(id);
@@ -403,6 +408,9 @@ private slots:
         QCOMPARE(reopened.layers().first().toMap().value("color").toString(), "#a9f6b8");
         QVERIFY(reopened.settings().value("colors").toStringList().contains("#00ffaa"));
         QCOMPARE(reopened.keybinds().first().toMap().value("sequence").toString(), "F2");
+        QCOMPARE(reopened.settings().value("theme").toString(), "dark");
+        QCOMPARE(reopened.settings().value("accentColor").toString(), "#005577");
+        QVERIFY(reopened.settings().value("keepOverlay").toBool());
         reopened.deletePreset(id);
         QVERIFY(reopened.keybinds().isEmpty());
     }
@@ -415,6 +423,9 @@ private slots:
         Backend backend(dir.path());
         const auto modifiers = Qt::ShiftModifier | Qt::AltModifier;
         QVERIFY(backend.recordKeybind("ghost", Qt::Key_F8, modifiers, true));
+        QVERIFY2(backend.keybinds().first().toMap().value("desktopActive").toBool(), qPrintable(backend.shortcutStatus()));
+        QVERIFY(backend.recordMousebind("fortnite-hip", Qt::BackButton, Qt::NoModifier, true));
+        QCOMPARE(backend.keybinds().first().toMap().value("button").toInt(), int(Qt::BackButton));
         QVERIFY2(backend.keybinds().first().toMap().value("desktopActive").toBool(), qPrintable(backend.shortcutStatus()));
         auto *display = xcb_connect(nullptr, nullptr);
         const auto disconnect = qScopeGuard([&] { xcb_disconnect(display); });
@@ -446,7 +457,89 @@ private slots:
             xcb_test_fake_input(display, XCB_KEY_RELEASE, *it, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
         xcb_flush(display);
         QTRY_COMPARE(backend.activeId(), "ghost");
+        xcb_test_fake_input(display, XCB_BUTTON_PRESS, 8, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
+        xcb_test_fake_input(display, XCB_BUTTON_RELEASE, 8, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
+        xcb_flush(display);
+        QTRY_COMPARE(backend.activeId(), "fortnite-hip");
 #endif
+    }
+
+    void keybindsAcceptBareKeysNavigationAndMouseButtons() {
+        QTemporaryDir dir;
+        Backend backend(dir.path());
+        QVERIFY(backend.recordKeybind("vector", Qt::Key_T, Qt::NoModifier, false));
+        QVERIFY(backend.recordKeybind("ghost", Qt::Key_Tab, Qt::NoModifier, false));
+        QVERIFY(backend.recordKeybind("arcade", Qt::Key_Escape, Qt::NoModifier, false));
+        QVERIFY(backend.recordKeybind("arrow", Qt::Key_Control, Qt::ControlModifier, false));
+        QVERIFY(backend.recordKeybind("pulse", Qt::Key_VolumeUp, Qt::NoModifier, false));
+        QVERIFY(backend.recordMousebind("fortnite-hip", Qt::BackButton, Qt::NoModifier, false));
+        QVERIFY(backend.recordMousebind("fortnite-shotgun", Qt::ForwardButton, Qt::NoModifier, false));
+        QVERIFY(!backend.recordMousebind("fortnite-ads", Qt::BackButton, Qt::NoModifier, false));
+        QVERIFY(backend.recordMousebind("fortnite-ads", Qt::BackButton, Qt::ShiftModifier, false));
+        QCOMPARE(ShortcutInput::evdevButton(Qt::BackButton), 275);
+        QCOMPARE(ShortcutInput::evdevButton(Qt::ForwardButton), 276);
+        Backend reopened(dir.path());
+        QCOMPARE(reopened.keybinds().size(), 8);
+        reopened.applyPreset("fortnite-shotgun");
+        QCOMPARE(reopened.layers().size(), 2);
+        QCOMPARE(reopened.layers().first().toMap().value("shape").toInt(), 2);
+    }
+
+    void runningSessionReceivesDesktopCommands() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("data/crosshairs");
+        Backend initial(path);
+        QVERIFY(initial.recordMousebind("fortnite-hip", Qt::BackButton, Qt::NoModifier, true));
+
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("XDG_DATA_HOME", dir.filePath("data"));
+        environment.insert("XDG_CONFIG_HOME", dir.filePath("config"));
+        environment.insert("QT_QPA_PLATFORM", "offscreen");
+        const QString binary = QCoreApplication::applicationDirPath() + "/crosshairs";
+        QProcess session;
+        session.setProcessEnvironment(environment);
+        session.start(binary, {});
+        QVERIFY(session.waitForStarted());
+        const auto send = [&](const QStringList &arguments) {
+            QProcess client;
+            client.setProcessEnvironment(environment);
+            client.start(binary, arguments);
+            return client.waitForFinished(2000) && client.exitCode() == 0;
+        };
+        QTRY_VERIFY(send({"activate", "fortnite-hip"}));
+        const auto selected = [&] {
+            return readCatalog(path + "/state.json").value("selected").toString();
+        };
+        QTRY_COMPARE(selected(), "fortnite-hip");
+        QVERIFY(send({"open"}));
+        QVERIFY(session.state() == QProcess::Running);
+        QVERIFY(send({"quit"}));
+        QVERIFY2(session.waitForFinished(4000), session.readAllStandardError().constData());
+        QCOMPARE(session.exitCode(), 0);
+    }
+
+    void windowCanHideWithoutStoppingOverlay() {
+        if (!QGuiApplication::platformName().startsWith("wayland"))
+            return;
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Translator translator(dir.filePath("language"));
+        Backend backend(dir.path());
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        backend.toggleOverlay();
+        QVERIFY2(backend.overlayActive(), qPrintable(backend.notice()));
+        window->close();
+        QTRY_VERIFY(!window->isVisible());
+        QVERIFY(backend.overlayActive());
+        QVERIFY(QMetaObject::invokeMethod(window, "requestQuit"));
+        QTRY_VERIFY(!backend.overlayActive());
     }
 
     void desktopPortalSwitchesOnlyRegisteredDesigns() {
@@ -476,6 +569,13 @@ private slots:
         portal.activate(server, "ghost");
         QTest::qWait(50);
         QCOMPARE(backend.activeId(), "vector");
+        portal.triggerDescription.clear();
+        QVERIFY(backend.recordKeybind("arcade", Qt::Key_H, Qt::NoModifier, true));
+        QTRY_COMPARE(portal.bindingId, "arcade");
+        QTRY_VERIFY(!backend.shortcutStatus().contains("Waiting"));
+        QVERIFY(!backend.keybinds().first().toMap().value("desktopActive").toBool());
+        portal.activate(server, "arcade");
+        QTRY_COMPARE(backend.activeId(), "arcade");
     }
 
     void x11OverlayUsesTransparentTopmostWindow() {
@@ -525,7 +625,7 @@ private slots:
         QVERIFY(write(path.toLocalFile(), "{\"version\":8}"));
         QVERIFY(!backend.importPreset(path));
         QVERIFY(backend.noticeError());
-        QCOMPARE(backend.presets().size(), 8);
+        QCOMPARE(backend.presets().size(), 12);
         const auto stateFile = QUrl::fromLocalFile(dir.filePath("state.json"));
         QVERIFY(!backend.exportPreset(stateFile, entry));
     }
@@ -538,7 +638,7 @@ private slots:
         QVERIFY(backend.noticeError());
         QVERIFY(!backend.savePreset("New"));
         QCOMPARE(lines(path), 1);
-        QCOMPARE(backend.presets().size(), 6);
+        QCOMPARE(backend.presets().size(), 10);
     }
 
     void overlayUsesCompositorLayer() {
@@ -559,7 +659,8 @@ private slots:
             const auto monitors = QJsonDocument::fromJson(hyprctl.readAllStandardOutput()).object();
             for (const auto &monitor : monitors) {
                 for (const auto &surface : monitor.toObject().value("levels").toObject().value("3").toArray())
-                    if (surface.toObject().value("namespace").toString() == "crosshairs-overlay")
+                    if (surface.toObject().value("namespace").toString() == "crosshairs-overlay"
+                        && surface.toObject().value("pid").toInteger() == QCoreApplication::applicationPid())
                         return surface.toObject();
             }
             return QJsonObject();
@@ -850,9 +951,22 @@ private slots:
                 QTest::keyClick(window, Qt::Key_F2);
                 QTRY_COMPARE(backend.keybinds().size(), 1);
                 QTRY_VERIFY(!recorder->property("visible").toBool());
+                QQuickItem *mouseRecord = nullptr;
+                QTRY_VERIFY((mouseRecord = item(window->contentItem(), "recordShortcut-arcade")));
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                                  mouseRecord->mapToScene(mouseRecord->boundingRect().center()).toPoint());
+                QTRY_VERIFY(recorder->property("opened").toBool());
+                auto *capture = item(window->contentItem(), "shortcutCapture");
+                QVERIFY(capture);
+                QTest::mouseClick(window, Qt::BackButton, Qt::NoModifier,
+                                  capture->mapToScene(capture->boundingRect().center()).toPoint());
+                QTRY_COMPARE(backend.keybinds().size(), 2);
+                QTRY_VERIFY(!recorder->property("visible").toBool());
             }
         }
         QCOMPARE(title->property("text").toString(), "Settings");
+        QTest::mouseClick(window, Qt::BackButton, Qt::NoModifier, QPoint(240, 130));
+        QTRY_COMPARE(backend.activeId(), "arcade");
         QTest::keyClick(window, Qt::Key_F2);
         QTRY_COMPARE(backend.activeId(), "ghost");
 
