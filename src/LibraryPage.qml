@@ -6,7 +6,7 @@ ColumnLayout {
     id: library
     property bool ownOnly: false
     property bool onlyFavorites: false
-    readonly property var entries: backend.presets.filter(entry => !ownOnly || !entry.builtin)
+    readonly property var entries: backend.presets.filter(entry => entry.builtin !== ownOnly)
     readonly property var categories: Array.from(new Set(entries.map(entry => entry.category).filter(value => !!value))).sort()
     signal saveAs()
     signal edit()
@@ -24,6 +24,7 @@ ColumnLayout {
         }
         ComboBox {
             id: category
+            visible: library.ownOnly
             Layout.preferredWidth: 187
             model: [qsTr("All categories")].concat(library.categories)
             Accessible.name: qsTr("Filter by category")
@@ -34,8 +35,8 @@ ColumnLayout {
             Accessible.name: qsTr("Show favorites only")
             onClicked: library.onlyFavorites = !library.onlyFavorites
         }
-        AimButton { text: qsTr("Import"); onClicked: backend.chooseImport() }
-        AimButton { text: qsTr("Save current"); primary: true; onClicked: library.saveAs() }
+        AimButton { visible: library.ownOnly; text: qsTr("Import"); onClicked: backend.chooseImport() }
+        AimButton { visible: library.ownOnly; text: qsTr("Save current"); primary: true; onClicked: library.saveAs() }
     }
     Caption {
         visible: grid.count === 0
@@ -43,6 +44,7 @@ ColumnLayout {
     }
     GridView {
         id: grid
+        objectName: library.ownOnly ? "savedDesignGrid" : "builtInDesignGrid"
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true

@@ -17,7 +17,7 @@ constexpr Number numbers[] = {
     {"outlineWidth", 1, 1, 8}
 };
 const QVariantMap appearance = {
-    {"color", "#a9f6b8"}, {"outlineColor", "#080810"}, {"outline", true},
+    {"color", "#ffffff"}, {"outlineColor", "#080810"}, {"outline", true},
     {"centerDot", true}, {"dynamic", false}
 };
 const QRegularExpression hexColor("^#[0-9A-Fa-f]{6}$");

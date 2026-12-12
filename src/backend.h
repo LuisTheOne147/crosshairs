@@ -80,13 +80,17 @@ public:
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
     Q_INVOKABLE void saveColor(const QString &color);
     Q_INVOKABLE void removeColor(const QString &color);
-    Q_INVOKABLE bool recordKeybind(const QString &id, int key, int modifiers, bool desktop, int scan = 0);
-    Q_INVOKABLE bool recordMousebind(const QString &id, int button, int modifiers, bool desktop);
+    Q_INVOKABLE bool recordKeybind(const QString &presetId, int key, int modifiers, bool desktop,
+                                   int scan = 0, const QString &bindingId = {});
+    Q_INVOKABLE bool recordMousebind(const QString &presetId, int button, int modifiers, bool desktop,
+                                     const QString &bindingId = {});
     Q_INVOKABLE void observeInput(QObject *window);
     Q_INVOKABLE void copyHyprlandBind(const QString &id);
     void activateDesktopBinding(const QString &id);
     Q_INVOKABLE void removeKeybind(const QString &id);
     Q_INVOKABLE void registerDesktopShortcuts();
+    Q_INVOKABLE void setKeybindDesktop(const QString &id, bool desktop);
+    void setHyprlandSocket(const QString &path) { m_shortcuts.setHyprlandSocket(path); }
     Q_INVOKABLE void setAutostart(bool enabled);
     Q_INVOKABLE void resetSettings();
     Q_INVOKABLE void centerOverlay();
@@ -122,7 +126,7 @@ private:
     void report(const QString &message, bool error = false);
     bool writeAutostart(bool enabled);
     void applySettings(const QVariantMap &settings);
-    bool setKeybind(const QString &id, const QVariantMap &input);
+    bool setKeybind(const QString &presetId, const QVariantMap &input, const QString &bindingId);
     bool triggerLocalBinding(int key, int button, int modifiers, int scan);
     bool eventFilter(QObject *watched, QEvent *event) override;
 

@@ -8,6 +8,7 @@ ColumnLayout {
     property string label
     property color value: "#ffffff"
     property bool swatches: false
+    property bool showChannels: true
     signal edited(string hex)
     spacing: 3
     function componentHex(number) {
@@ -75,7 +76,7 @@ ColumnLayout {
         }
     }
     Repeater {
-        model: ["R", "G", "B"]
+        model: editor.showChannels ? ["R", "G", "B"] : []
         SliderRow {
             required property int index
             required property string modelData

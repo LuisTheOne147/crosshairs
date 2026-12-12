@@ -1,4 +1,5 @@
 #include "desktopshortcuts.h"
+#include "hyprlandshortcuts.h"
 #include "shortcutinput.h"
 #include "x11shortcuts.h"
 
@@ -43,7 +44,13 @@ DesktopShortcuts::DesktopShortcuts() {
     });
 }
 
-DesktopShortcuts::~DesktopShortcuts() { close(); }
+DesktopShortcuts::~DesktopShortcuts() {
+    if (m_hyprlandHasBindings) {
+        QVariantMap ignored;
+        HyprlandShortcuts::replace(m_hyprlandSocket, {}, ignored);
+    }
+    close();
+}
 
 QString DesktopShortcuts::status() const {
     return m_status.isEmpty() ? tr("Shortcuts work in Crosshairs unless desktop-wide registration is active.") : m_status;
@@ -54,6 +61,18 @@ void DesktopShortcuts::bind(const QVariantList &bindings) {
     m_bindings = bindings;
     m_registered.clear();
     m_status.clear();
+    if (!m_hyprlandSocket.isEmpty() && (m_hyprlandHasBindings || !bindings.isEmpty())) {
+        const bool registered = HyprlandShortcuts::replace(m_hyprlandSocket, bindings, m_registered);
+        m_hyprlandHasBindings = !registered || !m_registered.isEmpty();
+        if (registered) {
+            if (!bindings.isEmpty())
+                m_status = m_registered.size() == bindings.size()
+                    ? tr("Desktop shortcuts are active on Hyprland.")
+                    : tr("Some shortcuts could not be registered on Hyprland.");
+            emit changed();
+            return;
+        }
+    }
     if (bindings.isEmpty()) {
         emit changed();
         return;

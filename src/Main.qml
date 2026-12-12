@@ -26,12 +26,13 @@ ApplicationWindow {
         && !help.opened && !resetDialog.opened && !deleteDialog.opened && !quitDialog.opened
     readonly property var pageTitles: [qsTr("Home"), qsTr("Crosshair Editor"), qsTr("My Crosshairs"),
                                        qsTr("Keybinds"), qsTr("Presets"), qsTr("Settings")]
+    readonly property var pageIcons: ["⌂", "⊹", "▤", "⌨", "◈", "⚙"]
     readonly property var descriptions: [
-        qsTr("Your Aim. Your Style. Your Crosshair."),
+        qsTr("Your crosshair, overlay, and shortcuts at a glance."),
         qsTr("Build a crosshair from individual shapes and see every change live."),
         qsTr("Organize and manage the designs you have saved."),
         qsTr("Switch designs instantly with your own shortcuts."),
-        qsTr("Explore built-in designs and your saved crosshairs."),
+        qsTr("Browse the built-in black-and-white crosshairs."),
         qsTr("Make Crosshairs fit your setup.")
     ]
 
@@ -53,11 +54,12 @@ ApplicationWindow {
         readonly property color ink: dark && (0.2126 * primary.r + 0.7152 * primary.g + 0.0722 * primary.b > 0.52)
                                      ? "#171717" : "#FFFFFF"
         readonly property color tint: Qt.tint(panel, Qt.rgba(accent.r, accent.g, accent.b, 0.16))
+        readonly property color cardTint: Qt.tint(panel, Qt.rgba(accent.r, accent.g, accent.b, 0.08))
         readonly property color line: dark || system
             ? Qt.tint(panel, Qt.rgba(text.r, text.g, text.b, 0.15)) : "#E5E5E7"
         readonly property color hover: dark || system
             ? Qt.tint(panel, Qt.rgba(text.r, text.g, text.b, 0.07)) : "#F0F4FB"
-        readonly property int radius: system ? theme.radius : 11
+        readonly property int radius: system ? theme.radius : 14
     }
 
     Component.onCompleted: backend.observeInput(win)
@@ -128,9 +130,12 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
             Rectangle {
-                Layout.preferredWidth: 210
+                Layout.preferredWidth: 204
                 Layout.fillHeight: true
-                color: paletteUi.sidebar
+                gradient: Gradient {
+                    GradientStop { position: 0; color: paletteUi.sidebar }
+                    GradientStop { position: 1; color: paletteUi.base }
+                }
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 14
@@ -162,7 +167,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             navigation: true
                             selected: win.page === index
-                            text: ["⌂", "⊹", "▤", "⌨", "◈", "⚙"][index] + "   " + modelData
+                            text: win.pageIcons[index] + "   " + modelData
                             onClicked: win.page = index
                         }
                     }
@@ -223,7 +228,12 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     currentIndex: win.page
-                    HomePage { onEdit: win.page = 1; onBrowse: win.page = 4 }
+                    HomePage {
+                        titles: win.pageTitles
+                        descriptions: win.descriptions
+                        icons: win.pageIcons
+                        onNavigate: page => win.page = page
+                    }
                     EditorPage { onSaveAs: win.saveAs() }
                     LibraryPage {
                         ownOnly: true
@@ -235,13 +245,9 @@ ApplicationWindow {
                     }
                     KeybindPage { id: bindCapture }
                     LibraryPage {
-                        onSaveAs: win.saveAs()
                         onEdit: win.page = 1
-                        onRename: (id, name) => win.editName(id, name, false)
-                        onCategorize: (id, category) => win.editName(id, category, true)
-                        onRemove: (id, name) => win.removePreset(id, name)
                     }
-                    SettingsPage { onReset: resetDialog.open(); onKeybinds: win.page = 3; onQuit: win.requestQuit() }
+                    SettingsPage { onReset: resetDialog.open(); onQuit: win.requestQuit() }
                 }
 
                 RowLayout {

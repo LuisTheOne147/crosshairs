@@ -43,6 +43,7 @@ public:
 
 signals:
     void changed();
+    void hyprlandConfigReloaded();
 
 private:
     QColor color(const QString &key) const;

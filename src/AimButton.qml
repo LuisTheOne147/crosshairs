@@ -27,7 +27,7 @@ Button {
     }
     background: Rectangle {
         radius: paletteUi.radius
-        border.color: control.activeFocus ? paletteUi.accent
+        border.color: control.activeFocus || (control.navigation && control.selected) ? paletteUi.accent
                       : control.navigation && !control.selected ? "transparent" : paletteUi.line
         color: control.primary ? (control.hovered ? Qt.lighter(paletteUi.primary, 1.18) : paletteUi.primary)
                : control.selected || control.down ? paletteUi.tint

@@ -280,7 +280,14 @@ private slots:
         QCOMPARE(backend.activeName(), "Practice 2");
         backend.deletePreset(id);
         QVERIFY(backend.editingId().isEmpty());
-        QCOMPARE(backend.presets().size(), 10);
+        QCOMPARE(backend.presets().size(), 6);
+        for (const auto &preset : backend.presets()) {
+            const auto profile = preset.toMap().value("profile").toMap();
+            const auto color = profile.value("color").toString();
+            const auto outline = profile.value("outlineColor").toString();
+            QVERIFY((color == "#ffffff" && outline == "#080810")
+                    || (color == "#171717" && outline == "#ffffff"));
+        }
     }
 
     void renamedAppKeepsExistingStateAndAutostart() {
@@ -397,7 +404,7 @@ private slots:
             backend.saveColor("#00ffaa");
             QVERIFY(backend.finish());
             backend.setSetting("autoSave", false);
-            backend.setLayer(0, "color", "#ffffff");
+            backend.setLayer(0, "color", "#00ffaa");
             QVERIFY(!backend.finish());
             backend.setSetting("offsetX", 9);
             QVERIFY(!backend.finish());
@@ -405,7 +412,7 @@ private slots:
         Backend reopened(dir.path());
         QCOMPARE(reopened.activeId(), id);
         QCOMPARE(reopened.recentPresets().first().toMap().value("id").toString(), id);
-        QCOMPARE(reopened.layers().first().toMap().value("color").toString(), "#a9f6b8");
+        QCOMPARE(reopened.layers().first().toMap().value("color").toString(), "#ffffff");
         QVERIFY(reopened.settings().value("colors").toStringList().contains("#00ffaa"));
         QCOMPARE(reopened.keybinds().first().toMap().value("sequence").toString(), "F2");
         QCOMPARE(reopened.settings().value("theme").toString(), "dark");
@@ -424,7 +431,7 @@ private slots:
         const auto modifiers = Qt::ShiftModifier | Qt::AltModifier;
         QVERIFY(backend.recordKeybind("ghost", Qt::Key_F8, modifiers, true));
         QVERIFY2(backend.keybinds().first().toMap().value("desktopActive").toBool(), qPrintable(backend.shortcutStatus()));
-        QVERIFY(backend.recordMousebind("fortnite-hip", Qt::BackButton, Qt::NoModifier, true));
+        QVERIFY(backend.recordMousebind("arcade", Qt::BackButton, Qt::NoModifier, true));
         QCOMPARE(backend.keybinds().first().toMap().value("button").toInt(), int(Qt::BackButton));
         QVERIFY2(backend.keybinds().first().toMap().value("desktopActive").toBool(), qPrintable(backend.shortcutStatus()));
         auto *display = xcb_connect(nullptr, nullptr);
@@ -460,7 +467,7 @@ private slots:
         xcb_test_fake_input(display, XCB_BUTTON_PRESS, 8, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
         xcb_test_fake_input(display, XCB_BUTTON_RELEASE, 8, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
         xcb_flush(display);
-        QTRY_COMPARE(backend.activeId(), "fortnite-hip");
+        QTRY_COMPARE(backend.activeId(), "arcade");
 #endif
     }
 
@@ -472,16 +479,23 @@ private slots:
         QVERIFY(backend.recordKeybind("arcade", Qt::Key_Escape, Qt::NoModifier, false));
         QVERIFY(backend.recordKeybind("arrow", Qt::Key_Control, Qt::ControlModifier, false));
         QVERIFY(backend.recordKeybind("pulse", Qt::Key_VolumeUp, Qt::NoModifier, false));
-        QVERIFY(backend.recordMousebind("fortnite-hip", Qt::BackButton, Qt::NoModifier, false));
-        QVERIFY(backend.recordMousebind("fortnite-shotgun", Qt::ForwardButton, Qt::NoModifier, false));
-        QVERIFY(!backend.recordMousebind("fortnite-ads", Qt::BackButton, Qt::NoModifier, false));
-        QVERIFY(backend.recordMousebind("fortnite-ads", Qt::BackButton, Qt::ShiftModifier, false));
+        QVERIFY(backend.recordMousebind("spectrum", Qt::BackButton, Qt::NoModifier, false));
+        backend.setKeybindDesktop("spectrum", true);
+        const auto savedMouse = backend.settings().value("keybinds").toMap().value("spectrum").toMap();
+        QVERIFY(savedMouse.value("desktop").toBool());
+        QCOMPARE(savedMouse.value("button").toInt(), int(Qt::BackButton));
+        backend.setKeybindDesktop("spectrum", false);
+        QVERIFY(!backend.settings().value("keybinds").toMap().value("spectrum").toMap().value("desktop").toBool());
+        QVERIFY(backend.savePreset("Forward"));
+        QVERIFY(backend.recordMousebind(backend.activeId(), Qt::ForwardButton, Qt::NoModifier, false));
+        QVERIFY(backend.savePreset("Shift Back"));
+        QVERIFY(!backend.recordMousebind(backend.activeId(), Qt::BackButton, Qt::NoModifier, false));
+        QVERIFY(backend.recordMousebind(backend.activeId(), Qt::BackButton, Qt::ShiftModifier, false));
         QCOMPARE(ShortcutInput::evdevButton(Qt::BackButton), 275);
         QCOMPARE(ShortcutInput::evdevButton(Qt::ForwardButton), 276);
         Backend reopened(dir.path());
         QCOMPARE(reopened.keybinds().size(), 8);
-        reopened.applyPreset("fortnite-shotgun");
-        QCOMPARE(reopened.layers().size(), 2);
+        reopened.applyPreset("spectrum");
         QCOMPARE(reopened.layers().first().toMap().value("shape").toInt(), 2);
     }
 
@@ -489,7 +503,13 @@ private slots:
         QTemporaryDir dir;
         const QString path = dir.filePath("data/crosshairs");
         Backend initial(path);
-        QVERIFY(initial.recordMousebind("fortnite-hip", Qt::BackButton, Qt::NoModifier, true));
+        QVERIFY(initial.recordKeybind("spectrum", Qt::Key_F9, Qt::NoModifier, true));
+        QVERIFY(initial.recordMousebind("spectrum", Qt::BackButton, Qt::NoModifier, true));
+        QString mouseId;
+        for (const auto &entry : initial.keybinds())
+            if (entry.toMap().value("button").toInt() == int(Qt::BackButton))
+                mouseId = entry.toMap().value("id").toString();
+        QVERIFY(!mouseId.isEmpty() && mouseId != "spectrum");
 
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("XDG_DATA_HOME", dir.filePath("data"));
@@ -506,16 +526,44 @@ private slots:
             client.start(binary, arguments);
             return client.waitForFinished(2000) && client.exitCode() == 0;
         };
-        QTRY_VERIFY(send({"activate", "fortnite-hip"}));
+        QTRY_VERIFY(send({"activate", mouseId}));
         const auto selected = [&] {
             return readCatalog(path + "/state.json").value("selected").toString();
         };
-        QTRY_COMPARE(selected(), "fortnite-hip");
+        QTRY_COMPARE(selected(), "spectrum");
         QVERIFY(send({"open"}));
         QVERIFY(session.state() == QProcess::Running);
         QVERIFY(send({"quit"}));
         QVERIFY2(session.waitForFinished(4000), session.readAllStandardError().constData());
         QCOMPARE(session.exitCode(), 0);
+    }
+
+    void multipleShortcutsSurviveMigrationAndCanBeEditedIndividually() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("state.json");
+        const QJsonObject oldBinding{{"sequence", "F2"}, {"desktop", false}};
+        const QJsonObject settings{{"keybinds", QJsonObject{{"ghost", oldBinding}}}};
+        QString error;
+        QVERIFY(Preset::writeAtomic(path, QJsonDocument(QJsonObject{
+            {"version", 2}, {"presets", QJsonArray{}}, {"profile", QJsonObject::fromVariantMap(Preset::defaults())},
+            {"settings", settings}, {"selected", "ghost"}
+        }).toJson(), &error));
+        Backend backend(dir.path());
+        QCOMPARE(backend.keybinds().size(), 1);
+        QCOMPARE(backend.keybinds().first().toMap().value("id").toString(), "ghost");
+        QVERIFY(backend.settings().value("startOverlay").toBool());
+        QVERIFY(backend.recordMousebind("ghost", Qt::BackButton, Qt::NoModifier, false));
+        QVERIFY(!backend.recordKeybind("ghost", Qt::Key_F2, Qt::NoModifier, false));
+        QCOMPARE(backend.keybinds().size(), 2);
+        QVERIFY(backend.recordKeybind("ghost", Qt::Key_F3, Qt::NoModifier, false, 0, "ghost"));
+        backend.setSetting("startOverlay", false);
+        Backend reopened(dir.path());
+        QVERIFY(!reopened.settings().value("startOverlay").toBool());
+        QCOMPARE(reopened.keybinds().size(), 2);
+        reopened.removeKeybind("ghost");
+        QCOMPARE(reopened.keybinds().size(), 1);
+        QCOMPARE(reopened.keybinds().first().toMap().value("button").toInt(), int(Qt::BackButton));
+        QCOMPARE(reopened.keybinds().first().toMap().value("presetId").toString(), "ghost");
     }
 
     void windowCanHideWithoutStoppingOverlay() {
@@ -607,7 +655,7 @@ private slots:
         backend.chooseImport();
         QVERIFY(picker.opened);
         backend.chooseExport("vector");
-        QCOMPARE(picker.exportName, "Vector-Mint.json");
+        QCOMPARE(picker.exportName, "Vector-Cross.json");
         const QUrl path = QUrl::fromLocalFile(dir.filePath("shared.json"));
         emit picker.exportSelected(path);
         QFile exported(path.toLocalFile());
@@ -625,7 +673,7 @@ private slots:
         QVERIFY(write(path.toLocalFile(), "{\"version\":8}"));
         QVERIFY(!backend.importPreset(path));
         QVERIFY(backend.noticeError());
-        QCOMPARE(backend.presets().size(), 12);
+        QCOMPARE(backend.presets().size(), 8);
         const auto stateFile = QUrl::fromLocalFile(dir.filePath("state.json"));
         QVERIFY(!backend.exportPreset(stateFile, entry));
     }
@@ -638,7 +686,7 @@ private slots:
         QVERIFY(backend.noticeError());
         QVERIFY(!backend.savePreset("New"));
         QCOMPARE(lines(path), 1);
-        QCOMPARE(backend.presets().size(), 10);
+        QCOMPARE(backend.presets().size(), 6);
     }
 
     void overlayUsesCompositorLayer() {
@@ -900,6 +948,15 @@ private slots:
         auto *title = item(window->contentItem(), "pageTitle");
         QVERIFY(title);
         QCOMPARE(title->property("text").toString(), "Home");
+        for (int page = 1; page <= 5; ++page) {
+            auto *card = item(window->contentItem(), "homeNav" + QString::number(page));
+            QVERIFY(card);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              card->mapToScene(card->boundingRect().center()).toPoint());
+            QTRY_COMPARE(window->property("page").toInt(), page);
+            QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
+            QTRY_COMPARE(window->property("page").toInt(), 0);
+        }
         auto *nav = item(window->contentItem(), "nav1");
         QVERIFY(nav);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
@@ -919,7 +976,7 @@ private slots:
         QCOMPARE(backend.layers().first().toMap().value("color").toString(), "#22ccff");
         combo->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
-        QCOMPARE(backend.layers().first().toMap().value("color").toString(), "#a9f6b8");
+        QCOMPARE(backend.layers().first().toMap().value("color").toString(), "#ffffff");
         auto *preview = item(window->contentItem(), "editorPreview");
         QVERIFY(preview);
         const auto center = preview->mapToScene(preview->boundingRect().center()).toPoint();
@@ -937,25 +994,48 @@ private slots:
         auto *dialog = window->findChild<QObject *>("nameDialog");
         QVERIFY(dialog);
         QTRY_VERIFY(!dialog->property("visible").toBool());
+        auto *savedGrid = item(window->contentItem(), "savedDesignGrid");
+        auto *builtInGrid = item(window->contentItem(), "builtInDesignGrid");
+        QVERIFY(savedGrid);
+        QVERIFY(builtInGrid);
         for (int page = 3; page <= 6; ++page) {
             QTest::keyClick(window, Qt::Key_0 + page, Qt::ControlModifier);
             QTRY_COMPARE(window->property("page").toInt(), page - 1);
+            if (page == 3)
+                QCOMPARE(savedGrid->property("count").toInt(), 1);
+            if (page == 5)
+                QCOMPARE(builtInGrid->property("count").toInt(), 6);
             if (page == 4) {
-                QQuickItem *record = nullptr;
                 auto *recorder = window->findChild<QObject *>("shortcutRecorder");
                 QVERIFY(recorder);
-                QTRY_VERIFY((record = item(window->contentItem(), "recordShortcut-ghost")));
+                auto *add = item(window->contentItem(), "addShortcut");
+                QVERIFY(add);
+                QVERIFY(!item(window->contentItem(), "recordShortcut-ghost"));
                 QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                                  record->mapToScene(record->boundingRect().center()).toPoint());
+                                  add->mapToScene(add->boundingRect().center()).toPoint());
                 QTRY_VERIFY(recorder->property("opened").toBool());
+                auto *design = item(window->contentItem(), "shortcutDesign");
+                QVERIFY(design);
+                QCOMPARE(design->property("currentIndex").toInt(), -1);
+                QTest::keyClick(window, Qt::Key_Space);
+                QTest::keyClick(window, Qt::Key_Down);
+                QTest::keyClick(window, Qt::Key_Down);
+                QTest::keyClick(window, Qt::Key_Return);
+                QTRY_COMPARE(recorder->property("presetId").toString(), "ghost");
                 QTest::keyClick(window, Qt::Key_F2);
                 QTRY_COMPARE(backend.keybinds().size(), 1);
                 QTRY_VERIFY(!recorder->property("visible").toBool());
-                QQuickItem *mouseRecord = nullptr;
-                QTRY_VERIFY((mouseRecord = item(window->contentItem(), "recordShortcut-arcade")));
+                QQuickItem *assigned = nullptr;
+                QTRY_VERIFY((assigned = item(window->contentItem(), "recordShortcut-ghost")));
+                QCOMPARE(assigned->property("text").toString(), "F2");
                 QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                                  mouseRecord->mapToScene(mouseRecord->boundingRect().center()).toPoint());
+                                  add->mapToScene(add->boundingRect().center()).toPoint());
                 QTRY_VERIFY(recorder->property("opened").toBool());
+                QTest::keyClick(window, Qt::Key_Space);
+                QTest::keyClick(window, Qt::Key_Down);
+                QTest::keyClick(window, Qt::Key_Down);
+                QTest::keyClick(window, Qt::Key_Return);
+                QTRY_COMPARE(recorder->property("presetId").toString(), "ghost");
                 auto *capture = item(window->contentItem(), "shortcutCapture");
                 QVERIFY(capture);
                 QTest::mouseClick(window, Qt::BackButton, Qt::NoModifier,
@@ -965,8 +1045,20 @@ private slots:
             }
         }
         QCOMPARE(title->property("text").toString(), "Settings");
+        auto *position = item(window->contentItem(), "overlayPosition");
+        auto *offset = item(window->contentItem(), "overlayOffsetX");
+        auto *appearance = item(window->contentItem(), "settingsSection1");
+        QVERIFY(position && offset && appearance);
+        QVERIFY(!offset->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          position->mapToScene(position->boundingRect().center()).toPoint());
+        QTRY_VERIFY(offset->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          appearance->mapToScene(appearance->boundingRect().center()).toPoint());
+        QTRY_VERIFY(!offset->isVisible());
         QTest::mouseClick(window, Qt::BackButton, Qt::NoModifier, QPoint(240, 130));
-        QTRY_COMPARE(backend.activeId(), "arcade");
+        QTRY_COMPARE(backend.activeId(), "ghost");
+        backend.applyPreset("arcade");
         QTest::keyClick(window, Qt::Key_F2);
         QTRY_COMPARE(backend.activeId(), "ghost");
 

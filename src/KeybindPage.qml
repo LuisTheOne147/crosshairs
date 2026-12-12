@@ -4,84 +4,90 @@ import QtQuick.Layouts
 
 Item {
     id: binds
-    readonly property bool active: recorder.opened
+    readonly property bool active: recorder.visible
+    readonly property var shortcuts: [...backend.keybinds].sort((a, b) => a.presetId.localeCompare(b.presetId))
+    readonly property bool needsRegistration: shortcuts.some(binding => binding.desktop && !binding.desktopActive)
+
     ColumnLayout {
-        anchors.fill: parent
-        spacing: 10
-        Surface {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: Math.min(parent.width, 760)
+        spacing: 12
+
+        RowLayout {
             Layout.fillWidth: true
-            implicitHeight: intro.implicitHeight + 24
-            ColumnLayout {
-                id: intro
-                anchors.fill: parent
-                anchors.margins: 12
-                Heading { text: qsTr("Crosshair switching") }
-                Caption {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: qsTr("Record a keyboard key, a mouse button, or a combination. Desktop-wide bindings depend on your Linux session.")
-                }
-                Caption {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: backend.shortcutStatus
-                }
-                AimButton {
-                    visible: backend.keybinds.some(bind => bind.desktop)
-                    text: qsTr("Register desktop shortcuts")
-                    onClicked: backend.registerDesktopShortcuts()
-                }
+            Heading { text: qsTr("Your shortcuts"); Layout.fillWidth: true }
+            AimButton {
+                objectName: "addShortcut"
+                primary: true
+                enabled: backend.presets.length > 0
+                text: qsTr("Add shortcut")
+                onClicked: recorder.start("", "", "", false)
             }
         }
+
+        Caption {
+            visible: binds.shortcuts.length === 0
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: qsTr("Add a shortcut to switch to a crosshair with a key or mouse button.")
+        }
+
+        RowLayout {
+            visible: binds.needsRegistration
+            Layout.fillWidth: true
+            Caption {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: backend.shortcutStatus
+            }
+            AimButton {
+                text: qsTr("Register desktop shortcuts")
+                onClicked: backend.registerDesktopShortcuts()
+            }
+        }
+
         ListView {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             spacing: 6
-            model: backend.presets
+            model: binds.shortcuts
             ScrollBar.vertical: ScrollBar {}
             delegate: Surface {
                 id: entry
                 required property var modelData
-                readonly property var binding: backend.keybinds.find(bind => bind.id === modelData.id)
-                width: ListView.view.width - 9
-                height: 52
-                border.color: backend.activeId === modelData.id ? paletteUi.accent : paletteUi.line
+                readonly property string designName: backend.presets.find(preset => preset.id === modelData.presetId)?.name ?? ""
+                width: ListView.view.width - 10
+                height: shortcutRow.implicitHeight + 18
+                border.color: backend.activeId === modelData.presetId ? paletteUi.accent : paletteUi.line
                 RowLayout {
+                    id: shortcutRow
                     anchors.fill: parent
-                    anchors.margins: 7
-                    Heading {
+                    anchors.margins: 9
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        elide: Text.ElideRight
-                        text: entry.modelData.name
-                        font.pixelSize: 14
-                    }
-                    Caption {
-                        text: entry.binding ? (entry.binding.trigger || entry.binding.sequence) : qsTr("Unassigned")
-                        font.family: "monospace"
+                        spacing: 2
+                        Heading {
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            text: entry.designName
+                            font.pixelSize: 14
+                        }
+                        Caption {
+                            text: entry.modelData.desktopActive ? qsTr("Desktop-wide") : qsTr("In Crosshairs only")
+                        }
                     }
                     AimButton {
                         objectName: "recordShortcut-" + entry.modelData.id
                         implicitHeight: 34
-                        text: qsTr("Record shortcut")
-                        onClicked: {
-                            recorder.presetId = entry.modelData.id
-                            recorder.presetName = entry.modelData.name
-                            global.checked = !!entry.binding && entry.binding.desktop
-                            recorder.open()
-                        }
-                    }
-                    AimButton {
-                        visible: backend.hyprland && !!entry.binding && entry.binding.desktop
-                        implicitHeight: 34
-                        text: qsTr("Copy Hyprland binding")
-                        onClicked: backend.copyHyprlandBind(entry.modelData.id)
-                    }
-                    AimButton {
-                        visible: !!entry.binding
-                        implicitHeight: 34
-                        text: qsTr("Remove")
-                        onClicked: backend.removeKeybind(entry.modelData.id)
+                        text: entry.modelData.trigger || entry.modelData.sequence
+                        Accessible.description: qsTr("Edit shortcut")
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Edit shortcut")
+                        onClicked: recorder.start(entry.modelData.id, entry.modelData.presetId,
+                                                  entry.designName, entry.modelData.desktop)
                     }
                 }
             }
@@ -91,25 +97,61 @@ Item {
     Dialog {
         id: recorder
         objectName: "shortcutRecorder"
-        property string presetId
-        property string presetName
-        title: qsTr("Shortcut for %1").arg(presetName)
+        property string editingId
+        property string existingPresetId
+        property string designName
+        readonly property string presetId: existingPresetId || (design.currentValue ?? "")
+        readonly property var binding: binds.shortcuts.find(entry => entry.id === editingId)
+        title: editingId ? qsTr("Shortcut for %1").arg(designName) : qsTr("Add shortcut")
         modal: true
         focus: true
-        standardButtons: Dialog.Cancel
+        standardButtons: editingId ? Dialog.Save | Dialog.Cancel : Dialog.Cancel
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: 410
+        width: Math.min(430, parent.width - 24)
         closePolicy: Popup.NoAutoClose
         background: Surface {}
-        onOpened: { capture.modifierCandidate = 0; capture.forceActiveFocus() }
+        function start(id, preset, name, desktop) {
+            backend.clearNotice()
+            editingId = id
+            existingPresetId = preset
+            designName = name
+            design.currentIndex = -1
+            global.checked = desktop
+            capture.modifierCandidate = 0
+            open()
+        }
+        onOpened: {
+            if (editingId)
+                capture.forceActiveFocus()
+            else
+                design.forceActiveFocus()
+        }
+        onAccepted: {
+            if (editingId)
+                backend.setKeybindDesktop(editingId, global.checked)
+        }
         contentItem: ColumnLayout {
+            ComboBox {
+                id: design
+                objectName: "shortcutDesign"
+                visible: !recorder.editingId
+                Layout.fillWidth: true
+                model: backend.presets
+                textRole: "name"
+                valueRole: "id"
+                displayText: currentIndex < 0 ? qsTr("Choose a crosshair") : currentText
+                Accessible.name: qsTr("Choose a crosshair")
+                onActivated: capture.forceActiveFocus()
+            }
             CheckBox {
                 id: global
-                text: qsTr("Desktop-wide")
+                visible: recorder.presetId !== ""
+                text: qsTr("Works in other windows")
                 onToggled: capture.forceActiveFocus()
             }
             Surface {
+                visible: recorder.presetId !== ""
                 Layout.fillWidth: true
                 implicitHeight: 58
                 color: paletteUi.tint
@@ -120,13 +162,21 @@ Item {
                     anchors.fill: parent
                     activeFocusOnTab: true
                     property int modifierCandidate: 0
-                    Caption { anchors.centerIn: parent; text: qsTr("Press a key or click a mouse button here") }
+                    Caption {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        wrapMode: Text.Wrap
+                        text: qsTr("Press a key or click a mouse button here")
+                    }
                     MouseArea {
                         anchors.fill: parent
                         acceptedButtons: Qt.AllButtons
                         onPressed: mouse => {
                             capture.modifierCandidate = 0
-                            if (backend.recordMousebind(recorder.presetId, mouse.button, mouse.modifiers, global.checked))
+                            if (backend.recordMousebind(recorder.presetId, mouse.button, mouse.modifiers,
+                                                        global.checked, recorder.editingId))
                                 recorder.close()
                         }
                     }
@@ -139,17 +189,34 @@ Item {
                             return
                         }
                         capture.modifierCandidate = 0
-                        if (backend.recordKeybind(recorder.presetId, event.key, event.modifiers, global.checked, event.nativeScanCode))
+                        if (backend.recordKeybind(recorder.presetId, event.key, event.modifiers, global.checked,
+                                                   event.nativeScanCode, recorder.editingId))
                             recorder.close()
                     }
                     Keys.onReleased: event => {
                         if (!event.isAutoRepeat && event.key === capture.modifierCandidate) {
                             event.accepted = true
                             capture.modifierCandidate = 0
-                            if (backend.recordKeybind(recorder.presetId, event.key, event.modifiers, global.checked, event.nativeScanCode))
+                            if (backend.recordKeybind(recorder.presetId, event.key, event.modifiers, global.checked,
+                                                       event.nativeScanCode, recorder.editingId))
                                 recorder.close()
                         }
                     }
+                }
+            }
+            RowLayout {
+                visible: recorder.editingId !== ""
+                AimButton {
+                    text: qsTr("Remove")
+                    onClicked: {
+                        backend.removeKeybind(recorder.editingId)
+                        recorder.close()
+                    }
+                }
+                AimButton {
+                    visible: backend.hyprland && recorder.binding?.desktop === true && !recorder.binding.desktopActive
+                    text: qsTr("Copy Hyprland binding")
+                    onClicked: backend.copyHyprlandBind(recorder.editingId)
                 }
             }
             Caption {

@@ -83,9 +83,12 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
                                           + qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE") + "/.socket2.sock"
                                     : QString();
     connect(&m_events, &QLocalSocket::readyRead, this, [this] {
-        while (m_events.canReadLine())
-            if (m_events.readLine().startsWith("configreloaded>>"))
+        while (m_events.canReadLine()) {
+            if (m_events.readLine().startsWith("configreloaded>>")) {
                 refreshRounding();
+                emit hyprlandConfigReloaded();
+            }
+        }
     });
     // Asked again on every connection, since a reload may have come between.
     connect(&m_events, &QLocalSocket::connected, this, [this] {

@@ -57,7 +57,7 @@ int main(int argc, char *argv[]) {
     parser.addOption({"json", "Write the validated preset as JSON."});
     parser.addPositionalArgument("check", "Validate a Crosshairs preset.", "check <file>");
     parser.addPositionalArgument("quit", "Quit the existing Crosshairs session.");
-    parser.addPositionalArgument("activate", "Apply an enabled desktop binding to the existing session.", "activate <preset-id>");
+    parser.addPositionalArgument("activate", "Apply an enabled desktop binding to the existing session.", "activate <binding-id>");
     parser.process(app);
     auto arguments = parser.positionalArguments();
     if (arguments.value(0) == "check" && arguments.size() == 2) {
@@ -124,6 +124,10 @@ int main(int argc, char *argv[]) {
         }
     }
     Backend backend(look ? lookData->path() : QString());
+    if (!look && backend.hyprland() && app.platformName().startsWith("wayland")) {
+        backend.setHyprlandSocket(commands.fullServerName());
+        QObject::connect(&theme, &Theme::hyprlandConfigReloaded, &backend, &Backend::registerDesktopShortcuts);
+    }
     if (look && qEnvironmentVariableIsSet("CROSSHAIRS_LOOK_THEME"))
         backend.setSetting("theme", qEnvironmentVariable("CROSSHAIRS_LOOK_THEME"));
     const auto refreshLanguage = [&] { translator.setLanguageOverride(backend.settings().value("language").toString()); };
@@ -156,7 +160,9 @@ int main(int argc, char *argv[]) {
                     mainWindow->requestActivate();
                 } else if (message == "quit" && mainWindow) {
                     QMetaObject::invokeMethod(mainWindow, "requestQuit");
-                } else if (message.startsWith("activate ")) {
+                } else if (message.startsWith("activate ")
+                           && !(mainWindow && mainWindow->isActive() && mainWindow->isVisible()
+                                && !mainWindow->property("localInputEnabled").toBool())) {
                     backend.activateDesktopBinding(QString::fromUtf8(message.mid(9)));
                 }
                 socket->disconnectFromServer();
@@ -167,6 +173,13 @@ int main(int argc, char *argv[]) {
     });
     if (!look && backend.settings().value("autoUpdates").toBool())
         QTimer::singleShot(0, &backend, &Backend::checkUpdates);
+    if (!look && backend.settings().value("startOverlay").toBool()
+        && (app.platformName() == "xcb" || app.platformName().startsWith("wayland"))) {
+        QTimer::singleShot(0, &backend, [&backend] {
+            if (!backend.overlayActive())
+                backend.toggleOverlay();
+        });
+    }
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

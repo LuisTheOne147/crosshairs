@@ -17,6 +17,7 @@ public:
     ~DesktopShortcuts() override;
     QString status() const;
     QVariantMap registered() const { return m_registered; }
+    void setHyprlandSocket(const QString &path) { m_hyprlandSocket = path; }
     void bind(const QVariantList &bindings);
 
 signals:
@@ -40,6 +41,8 @@ private:
     QVariantList m_bindings;
     QVariantMap m_registered;
     QSet<QString> m_sessionBindings;
+    QString m_hyprlandSocket;
+    bool m_hyprlandHasBindings = false;
     QString m_request;
     QString m_session;
     quint64 m_generation = 0;

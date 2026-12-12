@@ -1,10 +1,12 @@
 #include "backend.h"
+#include "hyprlandshortcuts.h"
 #include "shortcutinput.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QUuid>
 
 namespace {
 const QSet<QString> reserved{
@@ -18,10 +20,11 @@ QVariantList Backend::keybinds() const {
     const auto bindings = m_settings.value("keybinds").toMap();
     const auto registered = m_shortcuts.registered();
     for (auto it = bindings.cbegin(); it != bindings.cend(); ++it) {
-        const auto entry = preset(it.key());
+        auto binding = it.value().toMap();
+        const auto entry = preset(binding.value("presetId").toString());
         if (entry.isEmpty())
             continue;
-        auto binding = ShortcutInput::normalize(it.value().toMap());
+        binding["sequence"] = ShortcutInput::normalize(binding).value("sequence");
         binding["id"] = it.key();
         binding["description"] = tr("Apply %1.").arg(entry.value("name").toString());
         binding["desktopActive"] = binding.value("desktop").toBool() && registered.contains(it.key());
@@ -31,17 +34,19 @@ QVariantList Backend::keybinds() const {
     return result;
 }
 
-bool Backend::recordKeybind(const QString &id, int key, int modifiers, bool desktop, int scan) {
-    return setKeybind(id, {{"key", key}, {"modifiers", modifiers}, {"desktop", desktop}, {"scan", scan}});
+bool Backend::recordKeybind(const QString &presetId, int key, int modifiers, bool desktop, int scan,
+                            const QString &bindingId) {
+    return setKeybind(presetId, {{"key", key}, {"modifiers", modifiers}, {"desktop", desktop}, {"scan", scan}}, bindingId);
 }
 
-bool Backend::recordMousebind(const QString &id, int button, int modifiers, bool desktop) {
-    return setKeybind(id, {{"button", button}, {"modifiers", modifiers}, {"desktop", desktop}});
+bool Backend::recordMousebind(const QString &presetId, int button, int modifiers, bool desktop,
+                              const QString &bindingId) {
+    return setKeybind(presetId, {{"button", button}, {"modifiers", modifiers}, {"desktop", desktop}}, bindingId);
 }
 
-bool Backend::setKeybind(const QString &id, const QVariantMap &input) {
-    const auto binding = ShortcutInput::normalize(input);
-    if (binding.isEmpty() || preset(id).isEmpty())
+bool Backend::setKeybind(const QString &presetId, const QVariantMap &input, const QString &bindingId) {
+    auto binding = ShortcutInput::normalize(input);
+    if (binding.isEmpty() || preset(presetId).isEmpty())
         return false;
     if (reserved.contains(binding.value("sequence").toString())) {
         report(tr("That shortcut is reserved for an app command."), true);
@@ -49,12 +54,17 @@ bool Backend::setKeybind(const QString &id, const QVariantMap &input) {
     }
     const QString identity = ShortcutInput::identity(binding);
     auto bindings = m_settings.value("keybinds").toMap();
+    if (!bindingId.isEmpty() && bindings.value(bindingId).toMap().value("presetId").toString() != presetId)
+        return false;
+    const QString id = !bindingId.isEmpty() ? bindingId
+        : bindings.contains(presetId) ? QUuid::createUuid().toString(QUuid::Id128) : presetId;
     for (auto it = bindings.cbegin(); it != bindings.cend(); ++it) {
         if (it.key() != id && ShortcutInput::identity(it.value().toMap()) == identity) {
-            report(tr("That shortcut is already assigned to another design."), true);
+            report(tr("That shortcut is already in use."), true);
             return false;
         }
     }
+    binding["presetId"] = presetId;
     bindings[id] = binding;
     clearNotice();
     setSetting("keybinds", bindings);
@@ -113,9 +123,11 @@ bool Backend::triggerLocalBinding(int key, int button, int modifiers, int scan) 
     const auto identity = ShortcutInput::identity(input);
     const auto registered = m_shortcuts.registered();
     for (auto it = bindings.cbegin(); it != bindings.cend(); ++it) {
-        if (ShortcutInput::identity(it.value().toMap()) == identity
-            && !registered.contains(it.key()) && !preset(it.key()).isEmpty()) {
-            applyPreset(it.key());
+        const auto binding = it.value().toMap();
+        const auto presetId = binding.value("presetId").toString();
+        if (ShortcutInput::identity(binding) == identity
+            && !registered.contains(it.key()) && !preset(presetId).isEmpty()) {
+            applyPreset(presetId);
             return true;
         }
     }
@@ -123,35 +135,34 @@ bool Backend::triggerLocalBinding(int key, int button, int modifiers, int scan) 
 }
 
 void Backend::activateDesktopBinding(const QString &id) {
-    if (m_settings.value("keybinds").toMap().value(id).toMap().value("desktop").toBool() && !preset(id).isEmpty())
-        applyPreset(id);
+    const auto binding = m_settings.value("keybinds").toMap().value(id).toMap();
+    const auto presetId = binding.value("presetId").toString();
+    if (binding.value("desktop").toBool() && !preset(presetId).isEmpty())
+        applyPreset(presetId);
 }
 
 void Backend::copyHyprlandBind(const QString &id) {
-    const auto input = m_settings.value("keybinds").toMap().value(id).toMap();
-    if (!hyprland() || !input.value("desktop").toBool() || preset(id).isEmpty())
+    auto input = m_settings.value("keybinds").toMap().value(id).toMap();
+    const auto entry = preset(input.value("presetId").toString());
+    if (!hyprland() || !input.value("desktop").toBool() || entry.isEmpty())
         return;
-    const int key = input.value("key").toInt();
-    const int button = ShortcutInput::evdevButton(input.value("button").toInt());
-    const int scan = input.value("scan").toInt();
-    const auto mods = ShortcutInput::modifiers(input.value("modifiers").toInt(), key);
-    auto trigger = button ? QString("mouse:%1").arg(button) : ShortcutInput::xkbName(key, mods.toInt());
-    if (trigger.isEmpty() && scan)
-        trigger = QString("code:%1").arg(scan);
-    if (trigger.isEmpty()) {
+    input["description"] = tr("Apply %1.").arg(entry.value("name").toString());
+    const auto bind = HyprlandShortcuts::bindExpression(input, "crosshairs activate " + id);
+    if (bind.isEmpty()) {
         report(tr("Hyprland does not recognize this input."), true);
         return;
     }
-    QStringList parts;
-    if (mods.testFlag(Qt::ControlModifier) || key == Qt::Key_Control) parts << "CTRL";
-    if (mods.testFlag(Qt::AltModifier) || key == Qt::Key_Alt) parts << "ALT";
-    if (mods.testFlag(Qt::ShiftModifier) || key == Qt::Key_Shift) parts << "SHIFT";
-    if (mods.testFlag(Qt::MetaModifier) || key == Qt::Key_Meta) parts << "SUPER";
-    parts << trigger;
-    const QString bind = QString("hl.bind(\"%1\", hl.dsp.exec_cmd(\"crosshairs activate %2\"), { non_consuming = true%3 })")
-        .arg(parts.join(" + "), id, ShortcutInput::isModifier(key) ? ", release = true" : "");
     QGuiApplication::clipboard()->setText(bind);
     report(tr("Hyprland binding copied. Add it to your Hyprland Lua configuration."));
+}
+
+void Backend::setKeybindDesktop(const QString &id, bool desktop) {
+    auto binding = m_settings.value("keybinds").toMap().value(id).toMap();
+    if (!binding.isEmpty()) {
+        binding["desktop"] = desktop;
+        if (!setKeybind(binding.value("presetId").toString(), binding, id))
+            emit keybindsChanged();
+    }
 }
 
 void Backend::removeKeybind(const QString &id) {
