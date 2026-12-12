@@ -18,50 +18,22 @@ sudo pacman -U ./crosshairs-0.2.2-1-x86_64.pkg.tar.zst
 
 Open **Crosshairs** from the app launcher (**Super+Space** on Omarchy). To uninstall it, run `sudo pacman -R crosshairs`.
 
-### Portable AppImage
-
-The x86-64 AppImage bundles Qt and targets Debian 13 or similarly recent Linux distributions. From the directory containing the file:
-
-```sh
-chmod +x Crosshairs-0.2.1-x86_64.AppImage
-./Crosshairs-0.2.1-x86_64.AppImage
-```
-
-If FUSE is unavailable, run it with `APPIMAGE_EXTRACT_AND_RUN=1`. Keep the file in a stable location if you enable **Launch at login**. The AppImage does not add a launcher automatically.
-
-### Debian package
-
-Build the package on the Debian-family release you plan to install it on. Qt, LayerShellQt, and system library versions differ between releases. Do not use the Debian 13 build on an older Ubuntu, Debian, or Mint release.
-
-```sh
-sudo apt install ./crosshairs_0.2.1_amd64.deb
-```
-
-Launch **Crosshairs** from the application menu or run `crosshairs`. Uninstall the package with `sudo apt remove crosshairs`.
-
 ### Build from source
 
-Use a C++17 compiler, CMake, Qt 6.4 or newer with Qt Quick, the Qt Quick Controls, Layouts and Dialogs QML modules, the Qt SVG plugin, and `dbus-run-session`. On Debian 13, install the build and runtime dependencies with:
+Install the build, test, and runtime dependencies on Arch Linux or Omarchy:
 
 ```sh
-sudo apt install build-essential cmake pkg-config dbus-daemon \
-  qt6-base-dev qt6-declarative-dev qt6-wayland-dev libwayland-dev \
-  liblayershellqtinterface-dev libx11-dev libxcb-keysyms1-dev libxkbcommon-dev \
-  qt6-svg-plugins qt6-wayland qml6-module-qtquick \
-  qml6-module-qtquick-window qml6-module-qtquick-controls \
-  qml6-module-qtquick-layouts qml6-module-qtquick-dialogs \
-  qml6-module-qtquick-templates qml6-module-qtqml-workerscript \
+sudo pacman -S --needed base-devel cmake dbus layer-shell-qt libxcb \
+  libxkbcommon noto-fonts qt6-base qt6-declarative qt6-svg qt6-wayland xcb-util-keysyms \
   xdg-desktop-portal
 ```
-
-On Arch Linux or Omarchy, the corresponding packages include `qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-wayland`, `layer-shell-qt`, `libx11`, `libxcb`, and `xcb-util-keysyms`. On Fedora, use the Qt 6 base and declarative development packages, the Qt Wayland and SVG modules, and the equivalent XCB and LayerShellQt development packages. LayerShellQt and XCB keysyms are optional at build time; missing backends are disabled. The editor works without the overlay.
 
 ```sh
 bin/test
 cmake --install build --prefix ~/.local
 ```
 
-On Omarchy, open **Super+Space → Crosshairs**. For a local user installation, uninstall by removing the paths listed in `build/install_manifest.txt`. To build a `.deb` on a Debian-family system, install `dpkg-dev` and run `cpack --config build/CPackConfig.cmake -G DEB -B build/packages`. No Flatpak package is provided.
+On Omarchy, open **Super+Space → Crosshairs**. For a local user installation, uninstall by removing the paths listed in `build/install_manifest.txt`.
 
 ## Design and organize
 
@@ -83,7 +55,7 @@ If automatic registration is unavailable on Hyprland, **Copy Hyprland binding** 
 hl.bind("mouse:275", hl.dsp.exec_cmd("crosshairs activate vector"), { non_consuming = true })
 ```
 
-Crosshairs must be running to receive this command. If you launch a portable AppImage, use its absolute path in a manually copied binding in place of `crosshairs`. Remove or update a manually added compositor binding when you change its shortcut.
+Crosshairs must be running to receive this command. Remove or update a manually added compositor binding when you change its shortcut.
 
 Crosshairs shows the click-through overlay on startup by default. Change this in **Settings → Overlay**, or toggle it during a session with the toolbar button or **Ctrl+Shift+O**. Closing the window with the overlay enabled hides the editor and leaves the overlay and desktop-wide shortcuts running by default. Launch Crosshairs again to reopen the same editor. **Ctrl+Q**, **Quit Crosshairs**, or `crosshairs quit` stops both the app and overlay. Wayland desktops without layer shell cannot display the overlay; composited X11 is also supported. Use overlays only in games and display modes that allow them.
 
