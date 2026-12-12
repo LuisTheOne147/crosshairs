@@ -8,6 +8,16 @@ Crosshairs is a native Linux desktop app built with C++ and Qt Quick. It combine
 
 ## Install
 
+### Arch Linux and Omarchy
+
+Download the `.pkg.tar.zst` file for `x86_64` from the [latest GitHub release](https://github.com/LuisTheOne147/crosshairs/releases/latest). From the folder containing the package:
+
+```sh
+sudo pacman -U ./crosshairs-0.2.2-1-x86_64.pkg.tar.zst
+```
+
+Open **Crosshairs** from the app launcher (**Super+Space** on Omarchy). To uninstall it, run `sudo pacman -R crosshairs`.
+
 ### Portable AppImage
 
 The x86-64 AppImage bundles Qt and targets Debian 13 or similarly recent Linux distributions. From the directory containing the file:
